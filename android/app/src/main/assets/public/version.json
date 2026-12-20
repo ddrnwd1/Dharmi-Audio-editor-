@@ -9,6 +9,5 @@
     "Animated internet connection, security check, update search, and auto-flash flow"
   ],
   "htmlFile": "Dharmi-Audio-Editor.html",
-  "installerFile": "Dharmi-Audio-Editor-Setup.exe",
-  "sha256": "80c4db4b274891ffe75456cf536043f66f9b068436d4f73bad29e73384b40ec4"
+  "installerFile": "Dharmi-Audio-Editor-Setup.exe"
 }
