@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import {
   WINDOWS_DIRECT_INSTALL_BAT,
@@ -122,4 +124,27 @@ test('generateNsisScript produces valid Windows NSIS installer script with short
   assert.ok(nsi.includes('WriteUninstaller "$INSTDIR\\Uninstall.exe"'));
   assert.ok(nsi.includes('CreateShortCut "$DESKTOP\\Dharmi Audio Editor.lnk"'));
   assert.ok(nsi.includes('Section "Uninstall"'));
+});
+
+test('electron-builder Windows icon resources exist and are not ignored by git', () => {
+  const root = path.resolve(import.meta.dirname, '../..');
+  const icoPath = path.join(root, 'build/icon.ico');
+  const pngPath = path.join(root, 'build/icon.png');
+  const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  const builderConfig = JSON.parse(
+    fs.readFileSync(path.join(root, 'electron-builder.json'), 'utf8'),
+  ) as {
+    win?: { icon?: string };
+    nsis?: { installerIcon?: string; uninstallerIcon?: string };
+  };
+
+  assert.ok(fs.existsSync(icoPath), 'build/icon.ico must exist');
+  assert.ok(fs.existsSync(pngPath), 'build/icon.png must exist');
+  assert.ok(fs.statSync(icoPath).size > 1000, 'build/icon.ico must be a valid non-empty ICO file');
+  assert.equal(builderConfig.win?.icon, 'build/icon.ico');
+  assert.equal(builderConfig.nsis?.installerIcon, 'build/icon.ico');
+  assert.equal(builderConfig.nsis?.uninstallerIcon, 'build/icon.ico');
+  assert.ok(!/^\s*build\/\s*$/m.test(gitignore), '.gitignore must not ignore the entire build/ directory');
+  assert.ok(gitignore.includes('!build/icon.ico'));
+  assert.ok(gitignore.includes('!build/icon.png'));
 });
