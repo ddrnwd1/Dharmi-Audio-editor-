@@ -11,7 +11,7 @@
   ],
   "htmlFile": "Dharmi-Audio-Editor.html",
   "installerFile": "Dharmi-Audio-Editor-Setup.exe",
-  "sha256": "6118b9ac631283bd523fffa43d915c96d71eb1b3c484145587c6b70c559d88ad"
+  "sha256": "f43b73ee3384c298e0d959028000f16c8bc0013ee7e26f807ffdd2f9d36767ba"
 };
   if (typeof root.__dharmiVersionCallback === 'function') {
     root.__dharmiVersionCallback(manifest);
