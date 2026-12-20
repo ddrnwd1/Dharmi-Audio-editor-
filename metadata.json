@@ -1,0 +1,6 @@
+{
+  "name": "CutMerge Studio",
+  "description": "Multi-track audio cutter and merger built to edit and combine more than 10 audio tracks with track names clearly visible in the timeline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

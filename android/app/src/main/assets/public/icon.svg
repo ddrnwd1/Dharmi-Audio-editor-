@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="dharmiGold" x1="12" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D99B38" />
+      <stop offset="48%" stop-color="#F7D57A" />
+      <stop offset="100%" stop-color="#B87A24" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#141518" />
+  <path
+    d="M17 13H31C43.15 13 51 21.1 51 32C51 42.9 43.15 51 31 51H17V13ZM24 20V44H30.8C38.8 44 43.8 39.1 43.8 32C43.8 24.9 38.8 20 30.8 20H24Z"
+    fill="url(#dharmiGold)"
+  />
+  <path
+    d="M10 32H15M27 25L36 32L27 39V25ZM38 32L41.5 23L45 41L48.5 27L52 32H55"
+    stroke="url(#dharmiGold)"
+    stroke-width="2.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
