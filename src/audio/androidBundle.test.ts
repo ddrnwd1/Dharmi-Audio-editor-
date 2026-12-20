@@ -65,8 +65,7 @@ test('Capacitor Android project, icons, workflow, and Gradle version match packa
   assert.ok(workflow.includes('Dharmi-Audio-Editor.apk'));
   assert.ok(workflow.includes('android-actions/setup-android@v4'));
   assert.ok(!workflow.includes('android-actions/setup-android@v3'));
-  assert.ok(workflow.includes('platforms;android-36'));
-  assert.ok(workflow.includes('build-tools;36.0.0'));
-  assert.ok(!/^\s*tools\s*$/m.test(workflow));
+  assert.ok(workflow.includes("packages: 'platform-tools platforms;android-36 build-tools;36.0.0'"));
+  assert.ok(!/^\s*packages:\s*\|/m.test(workflow));
   assert.ok(fs.existsSync(path.join(root, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')));
 });
