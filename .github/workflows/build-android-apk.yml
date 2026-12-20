@@ -32,10 +32,7 @@ jobs:
         run: npm install
 
       - name: Build web app & sync Capacitor Android project
-        run: |
-          npm run sync:android
-          npx vite build
-          npx cap sync android
+        run: npm run build:android
 
       - name: Build installable Android APK
         working-directory: android

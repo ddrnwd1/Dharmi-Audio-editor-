@@ -58,6 +58,7 @@ test('Capacitor Android project, icons, workflow, and Gradle version match packa
 
   assert.ok(capConfig.includes(ANDROID_APP_ID));
   assert.ok(capConfig.includes(ANDROID_APP_NAME));
+  assert.ok(capConfig.includes("webDir: 'dist'"));
   assert.ok(stringsXml.includes(ANDROID_APP_NAME));
   assert.ok(gradle.includes(`versionName "${pkg.version}"`));
   assert.ok(gradle.includes(`versionCode ${semverToAndroidVersionCode(pkg.version)}`));
@@ -67,5 +68,6 @@ test('Capacitor Android project, icons, workflow, and Gradle version match packa
   assert.ok(!workflow.includes('android-actions/setup-android@v3'));
   assert.ok(workflow.includes("packages: 'platform-tools platforms;android-36 build-tools;36.0.0'"));
   assert.ok(!/^\s*packages:\s*\|/m.test(workflow));
+  assert.ok(workflow.includes('npm run build:android'));
   assert.ok(fs.existsSync(path.join(root, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')));
 });

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build:windows-bundle": "tsx scripts/build-windows-bundle.ts",
-    "sync:android": "tsx scripts/sync-android-version.ts && npx cap sync android",
+    "sync:android": "vite build && tsx scripts/sync-android-version.ts && npx cap sync android",
     "build:android": "vite build && tsx scripts/sync-android-version.ts && npx cap sync android",
     "build": "tsx scripts/build-windows-bundle.ts && vite build",
     "preview": "vite preview",

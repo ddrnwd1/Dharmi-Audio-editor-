@@ -78,7 +78,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "version.js",
-    "revision": "6a274e552a1e421223c906c3553f87ca"
+    "revision": "32a5c8594dba0ca907911e1bcd5a5545"
   }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "6600db0a2563f58c7d81df05cb32ccb4"
@@ -90,7 +90,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "95aa51e8a16d8766fcaa4d99906734a5"
   }, {
     "url": "index.html",
-    "revision": "d64e5515b1a22cdd86bc3c7d0b0b05ed"
+    "revision": "cede311be2b59a7f6e001e149e0e0b3d"
   }, {
     "url": "icon.svg",
     "revision": "e95af0d3e3c35c7ba36739d8bd9e0b20"
@@ -105,7 +105,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "9313ddde6ae4d8fc789014388ab4fcc5"
   }, {
     "url": "Dharmi-Audio-Editor.html",
-    "revision": "81166bcabd558db804f607af8bd7351a"
+    "revision": "1d141b447ecbae6048c1b8d1da7c5f5e"
   }, {
     "url": "src/assets/brand-logo-mark.png",
     "revision": "f5bcc716b59bcdd551215f9caa8a2adb"
@@ -113,16 +113,16 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-DR5QGGEb.js",
+    "url": "assets/web-feTcxjQR.js",
     "revision": null
   }, {
-    "url": "assets/web-DD5YT4lB.js",
+    "url": "assets/web-BSwwHsFE.js",
     "revision": null
   }, {
     "url": "assets/index-VhztFrGp.css",
     "revision": null
   }, {
-    "url": "assets/index-CA5xQiys.js",
+    "url": "assets/index-DS4E1I0u.js",
     "revision": null
   }, {
     "url": "assets/brand-logo-mark-8_V6ISDO.png",
