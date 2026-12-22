@@ -28,7 +28,7 @@ jobs:
         run: |
           node -e "const fs = require('fs'); fs.mkdirSync('build', { recursive: true }); if (!fs.existsSync('build/icon.ico')) fs.copyFileSync('public/favicon.ico', 'build/icon.ico'); if (!fs.existsSync('build/icon.png')) fs.copyFileSync('public/pwa-512x512.png', 'build/icon.png');"
           npx vite build --base=./
-          npx electron-builder --config electron-builder.json --win
+          npx electron-builder --config electron-builder.json --win --publish never
 
       - name: Upload Windows Setup .exe
         uses: actions/upload-artifact@v4

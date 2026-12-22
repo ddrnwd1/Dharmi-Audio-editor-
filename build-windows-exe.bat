@@ -27,7 +27,7 @@ if not exist "build\icon.png" copy /Y "public\pwa-512x512.png" "build\icon.png" 
 set ELECTRON_BUILD=1
 call npx vite build --base=./
 if errorlevel 1 goto err
-call npx electron-builder --config electron-builder.json --win
+call npx electron-builder --config electron-builder.json --win --publish never
 if errorlevel 1 goto err
 
 echo.

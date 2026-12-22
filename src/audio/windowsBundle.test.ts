@@ -154,4 +154,5 @@ test('electron-builder Windows icon resources exist and are not ignored by git',
   );
   assert.ok(workflowYml.includes('build/icon.ico'));
   assert.ok(workflowYml.includes('public/favicon.ico'));
+  assert.ok(workflowYml.includes('--publish never'));
 });
