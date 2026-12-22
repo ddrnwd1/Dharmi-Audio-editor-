@@ -1,7 +1,8 @@
-import type {
-  AudioClip,
-  SequentialSegment,
-  Track,
+import {
+  pickTrackColor,
+  type AudioClip,
+  type SequentialSegment,
+  type Track,
 } from './types';
 
 export const MIN_CLIP_DURATION = 0.05; // 50ms minimum clip slice
@@ -16,6 +17,40 @@ export function generateClipId(prefix = 'clip'): string {
 export function generateTrackId(prefix = 'track'): string {
   idCounter += 1;
   return `${prefix}_${Date.now().toString(36)}_${idCounter}`;
+}
+
+/** Resolve the audio buffer & peak key for a clip, falling back to its current trackId */
+export function getClipSourceId(clip: Pick<AudioClip, 'trackId' | 'sourceId'>): string {
+  return clip.sourceId || clip.trackId;
+}
+
+/** Create a brand-new blank track ready to receive clips moved from other tracks */
+export function createEmptyTrack(
+  tracks: readonly Track[],
+  nameOverride?: string,
+): Track {
+  const existingNames = new Set(tracks.map((t) => t.name.trim().toLowerCase()));
+  let name = nameOverride?.trim() || '';
+  if (!name) {
+    let idx = 1;
+    while (existingNames.has(`empty track ${idx}`)) {
+      idx += 1;
+    }
+    name = `Empty Track ${idx}`;
+  }
+  return {
+    id: generateTrackId('empty_t'),
+    name,
+    color: pickTrackColor(tracks.length),
+    muted: false,
+    volume: 1,
+    bassDb: 0,
+    trebleDb: 0,
+    pitchSemitones: 0,
+    sourceDuration: 0,
+    sampleRate: 44100,
+    channels: 2,
+  };
 }
 
 /** Remove file extension to form a clean track name in the timeline */
@@ -153,8 +188,27 @@ export function splitClipAtTime(
     }
   }
 
-  const baseName = trackName ?? target.label.replace(/\s*\(\d+\)$/, '');
-  nextClips = relabelTrackClips(nextClips, target.trackId, baseName);
+  const isMovedForeignClip = Boolean(target.sourceId && target.sourceId !== target.trackId);
+  const baseName = isMovedForeignClip
+    ? target.label.replace(/\s*\(\d+\)$/, '')
+    : trackName ?? target.label.replace(/\s*\(\d+\)$/, '');
+
+  if (isMovedForeignClip) {
+    const targetSourceId = getClipSourceId(target);
+    const sameSourceClips = nextClips
+      .filter((c) => c.trackId === target.trackId && getClipSourceId(c) === targetSourceId)
+      .sort((a, b) => a.startTime - b.startTime);
+    const labelById = new Map<string, string>();
+    sameSourceClips.forEach((c, idx) => {
+      labelById.set(c.id, sameSourceClips.length <= 1 ? baseName : `${baseName} (${idx + 1})`);
+    });
+    nextClips = nextClips.map((c) => {
+      const updated = labelById.get(c.id);
+      return updated ? { ...c, label: updated } : c;
+    });
+  } else {
+    nextClips = relabelTrackClips(nextClips, target.trackId, baseName);
+  }
 
   return { clips: nextClips, rightClipId: rightId };
 }
@@ -324,13 +378,27 @@ export function snapTime(
   return Math.max(0, best);
 }
 
-/** Move a clip horizontally on the timeline with clamping >= 0 and optional snapping */
+/** Compute clamped vertical track index under pointer during cross-track clip dragging */
+export function computeClipDropTrackIndex(
+  clientY: number,
+  lanesTop: number,
+  laneHeight: number,
+  totalTracks: number,
+): number {
+  if (totalTracks <= 1) return 0;
+  const safeH = Math.max(1, laneHeight);
+  const index = Math.floor((clientY - lanesTop) / safeH);
+  return Math.max(0, Math.min(totalTracks - 1, index));
+}
+
+/** Move a clip horizontally and/or to another track on the timeline with clamping >= 0 and optional snapping */
 export function moveClip(
   clips: readonly AudioClip[],
   clipId: string,
   desiredStartTime: number,
   snapPoints: readonly number[] = [],
   snapThresholdSec = 0,
+  targetTrackId?: string,
 ): AudioClip[] {
   const target = clips.find((c) => c.id === clipId);
   if (!target) return [...clips];
@@ -351,7 +419,17 @@ export function moveClip(
     }
   }
 
-  return clips.map((c) => (c.id === clipId ? { ...c, startTime: nextStart } : c));
+  return clips.map((c) => {
+    if (c.id !== clipId) return c;
+    const nextTrackId = targetTrackId ?? c.trackId;
+    const movedAcrossTrack = nextTrackId !== c.trackId;
+    return {
+      ...c,
+      startTime: nextStart,
+      trackId: nextTrackId,
+      sourceId: movedAcrossTrack ? (c.sourceId ?? c.trackId) : c.sourceId,
+    };
+  });
 }
 
 /** Trim the left or right edge of a clip non-destructively within its source bounds */
@@ -467,6 +545,7 @@ export function buildSequentialPlan(
     const seg: SequentialSegment = {
       clipId: clip.id,
       trackId: track.id,
+      sourceId: getClipSourceId(clip),
       trackName: clip.label || track.name,
       sourceStart: clip.sourceStart,
       duration: clip.duration,

@@ -64,7 +64,11 @@ export function closeTabInList(
   }
 
   const target = tabs[idx];
-  const removedTrackIds = target.tracks.map((tr) => tr.id);
+  const removedIdSet = new Set<string>(target.tracks.map((tr) => tr.id));
+  for (const clip of target.clips) {
+    if (clip.sourceId) removedIdSet.add(clip.sourceId);
+  }
+  const removedTrackIds = Array.from(removedIdSet);
   const nextTabs = tabs.filter((t) => t.id !== targetTabId);
 
   let nextActiveId = activeTabId;

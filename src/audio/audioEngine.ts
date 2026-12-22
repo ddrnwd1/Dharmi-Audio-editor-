@@ -7,6 +7,7 @@ import {
   floatToInt16Array,
   generateClipId,
   generateTrackId,
+  getClipSourceId,
   resolveClipAudioSettings,
 } from './timelineEngine';
 import type { AudioClip, ExportFormat, ExportOptions, Mp3Bitrate, Track } from './types';
@@ -208,7 +209,7 @@ export async function renderMergedBuffer(
     const offline = new OfflineAudioContext(channels, totalFrames, sampleRate);
 
     for (const seg of plan.segments) {
-      const audioBuf = buffers.get(seg.trackId);
+      const audioBuf = buffers.get(seg.sourceId || seg.trackId);
       if (!audioBuf) continue;
       const src = offline.createBufferSource();
       src.buffer = audioBuf;
@@ -252,7 +253,7 @@ export async function renderMergedBuffer(
   // Layered timeline mix mode
   const activeClips = clips.filter((c) => {
     const t = trackMap.get(c.trackId);
-    if (!t || !buffers.has(c.trackId)) return false;
+    if (!t || !buffers.has(getClipSourceId(c))) return false;
     return !resolveClipAudioSettings(c, t).muted;
   });
   const duration = calculateTotalDuration(activeClips);
@@ -265,7 +266,7 @@ export async function renderMergedBuffer(
 
   for (const clip of activeClips) {
     const track = trackMap.get(clip.trackId);
-    const audioBuf = buffers.get(clip.trackId);
+    const audioBuf = buffers.get(getClipSourceId(clip));
     if (!track || !audioBuf) continue;
     const fx = resolveClipAudioSettings(clip, track);
 
@@ -314,12 +315,17 @@ export async function renderMergedBuffer(
 export async function renderSingleTrackBlob(
   track: Track,
   trackClips: readonly AudioClip[],
-  buffer: AudioBuffer,
+  buffers: ReadonlyMap<string, AudioBuffer> | AudioBuffer,
   options: Pick<ExportOptions, 'format' | 'mp3Bitrate' | 'sampleRate' | 'channels' | 'normalize'>,
   onProgress?: (percent: number, stage: string) => void,
 ): Promise<Blob> {
+  const resolveBuf = (clip: AudioClip): AudioBuffer | undefined =>
+    typeof (buffers as ReadonlyMap<string, AudioBuffer>).get === 'function'
+      ? (buffers as ReadonlyMap<string, AudioBuffer>).get(getClipSourceId(clip))
+      : (buffers as AudioBuffer);
+
   const sorted = trackClips
-    .filter((c) => !resolveClipAudioSettings(c, track).muted)
+    .filter((c) => !resolveClipAudioSettings(c, track).muted && Boolean(resolveBuf(c)))
     .sort((a, b) => a.startTime - b.startTime);
   if (sorted.length === 0) {
     throw new Error(`Track "${track.name}" has no unmuted clips to export.`);
@@ -332,6 +338,8 @@ export async function renderSingleTrackBlob(
   const offline = new OfflineAudioContext(options.channels, totalFrames, options.sampleRate);
 
   for (const clip of sorted) {
+    const buffer = resolveBuf(clip);
+    if (!buffer) continue;
     const fx = resolveClipAudioSettings(clip, track);
     const src = offline.createBufferSource();
     src.buffer = buffer;
@@ -653,7 +661,7 @@ export class TimelinePlayer {
 
     for (const clip of clips) {
       const track = trackMap.get(clip.trackId);
-      const buffer = buffers.get(clip.trackId);
+      const buffer = buffers.get(getClipSourceId(clip));
       if (!track || !buffer) continue;
       const fx = resolveClipAudioSettings(clip, track);
       if (fx.muted) continue;

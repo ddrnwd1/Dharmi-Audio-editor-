@@ -57,9 +57,11 @@ import {
   clampTrackLaneHeight,
   computeExportProgressPercent,
   computeFitZoomPps,
+  createEmptyTrack,
   formatTimecode,
   generateClipId,
   generateTrackId,
+  getClipSourceId,
   moveClip,
   moveTrackToIndex,
   relabelTrackClips,
@@ -522,6 +524,15 @@ export default function App() {
     showNotice('Redid edit');
   }, [historyFuture, snapshotCurrent, stopPlayback, showNotice]);
 
+  const handleAddEmptyTrack = useCallback(() => {
+    stopPlayback();
+    pushHistory();
+    const emptyTrack = createEmptyTrack(tracks);
+    setTracks((prev) => [...prev, emptyTrack]);
+    setSelectedTrackId(emptyTrack.id);
+    showNotice(`Added empty track "${emptyTrack.name}"`);
+  }, [tracks, pushHistory, stopPlayback, setTracks, setSelectedTrackId, showNotice]);
+
   // Import 1 or 20+ real audio files simultaneously
   const handleImportFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter(
@@ -714,14 +725,35 @@ export default function App() {
     dragSnapshotRef.current = snapshotCurrent();
   }, [snapshotCurrent]);
 
-  const handleMoveClip = useCallback((clipId: string, desiredStartTime: number, commit: boolean) => {
-    const thresholdSec = snapEnabled ? 10 / pixelsPerSecond : 0;
-    setClips((prev) => moveClip(prev, clipId, desiredStartTime, snapPoints, thresholdSec));
-    if (commit && dragSnapshotRef.current) {
-      pushHistory(dragSnapshotRef.current);
-      dragSnapshotRef.current = null;
-    }
-  }, [snapEnabled, pixelsPerSecond, snapPoints, pushHistory]);
+  const handleMoveClip = useCallback(
+    (clipId: string, desiredStartTime: number, commit: boolean, targetTrackId?: string) => {
+      const thresholdSec = snapEnabled ? 10 / pixelsPerSecond : 0;
+      setClips((prev) => moveClip(prev, clipId, desiredStartTime, snapPoints, thresholdSec, targetTrackId));
+      if (commit && targetTrackId) {
+        setSelectedTrackId(targetTrackId);
+      }
+      if (commit && dragSnapshotRef.current) {
+        pushHistory(dragSnapshotRef.current);
+        dragSnapshotRef.current = null;
+      }
+    },
+    [snapEnabled, pixelsPerSecond, snapPoints, pushHistory, setClips, setSelectedTrackId],
+  );
+
+  const handleMoveClipToTrack = useCallback(
+    (clipId: string, targetTrackId: string) => {
+      const clip = clips.find((c) => c.id === clipId);
+      const targetTrack = tracks.find((t) => t.id === targetTrackId);
+      if (!clip || !targetTrack || clip.trackId === targetTrackId) return;
+      stopPlayback();
+      pushHistory();
+      setClips((prev) => moveClip(prev, clipId, clip.startTime, [], 0, targetTrackId));
+      setSelectedTrackId(targetTrackId);
+      setSelectedClipId(clipId);
+      showNotice(`Moved "${clip.label}" to "${targetTrack.name}"`);
+    },
+    [clips, tracks, stopPlayback, pushHistory, setClips, setSelectedTrackId, setSelectedClipId, showNotice],
+  );
 
   const handleTrimClip = useCallback((clipId: string, edge: 'left' | 'right', newTime: number, commit: boolean) => {
     setClips((prev) => trimClipEdge(prev, clipId, edge, newTime));
@@ -740,7 +772,19 @@ export default function App() {
   const handleRenameTrack = useCallback((trackId: string, newName: string) => {
     pushHistory();
     setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, name: newName } : t)));
-    setClips((prev) => relabelTrackClips(prev, trackId, newName));
+    setClips((prev) => {
+      const ownIds = new Set(
+        prev.filter((c) => c.trackId === trackId && getClipSourceId(c) === trackId).map((c) => c.id),
+      );
+      if (ownIds.size === 0) return prev;
+      const ownRelabeled = relabelTrackClips(
+        prev.filter((c) => ownIds.has(c.id)),
+        trackId,
+        newName,
+      );
+      const map = new Map(ownRelabeled.map((c) => [c.id, c]));
+      return prev.map((c) => map.get(c.id) ?? c);
+    });
   }, [pushHistory]);
 
   const handleReorderTrack = useCallback((trackId: string, direction: 'up' | 'down') => {
@@ -854,17 +898,17 @@ export default function App() {
 
       if (options.scope === 'individual') {
         const exportable = tracks.filter(
-          (t) => !t.muted && clips.some((c) => c.trackId === t.id && !c.muted) && buffersRef.current.has(t.id),
+          (t) =>
+            !t.muted &&
+            clips.some((c) => c.trackId === t.id && !c.muted && buffersRef.current.has(getClipSourceId(c))),
         );
         if (exportable.length === 0) {
           throw new Error('No unmuted tracks with audio clips to export.');
         }
         for (let i = 0; i < exportable.length; i++) {
           const track = exportable[i];
-          const buf = buffersRef.current.get(track.id);
-          if (!buf) continue;
           const tClips = clips.filter((c) => c.trackId === track.id);
-          const blob = await renderSingleTrackBlob(track, tClips, buf, options, (localPct, stage) => {
+          const blob = await renderSingleTrackBlob(track, tClips, buffersRef.current, options, (localPct, stage) => {
             const overall = computeExportProgressPercent(localPct, i, exportable.length);
             setExportProgress({
               percent: overall,
@@ -1963,6 +2007,7 @@ export default function App() {
           onReorderTrack={handleReorderTrack}
           onMoveTrackToIndex={handleMoveTrackToIndex}
           onDeleteTrack={handleDeleteTrack}
+          onAddEmptyTrack={handleAddEmptyTrack}
           onAddFilesClick={() => fileInputRef.current?.click()}
           onLoadDemoTracks={loadDemoTracks}
           onContextMenuClip={(e, clip, splitTime) => {
@@ -2099,6 +2144,7 @@ export default function App() {
             x={contextMenu.x}
             y={contextMenu.y}
             track={menuTrack}
+            tracks={tracks}
             clip={menuClip}
             splitTime={contextMenu.splitTime}
             onClose={() => setContextMenu(null)}
@@ -2109,6 +2155,7 @@ export default function App() {
             onResetTrackFx={handleResetTrackFx}
             onResetClipFx={handleResetClipFx}
             onSplitAt={handleSplitClipAtTime}
+            onMoveClipToTrack={handleMoveClipToTrack}
             onToggleTrackMute={handleToggleMute}
             onToggleClipMute={handleToggleClipMute}
             onDeleteClip={handleDeleteClipById}

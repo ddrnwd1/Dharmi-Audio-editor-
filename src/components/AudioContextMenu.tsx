@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { RotateCcw, Scissors, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowUpDown, RotateCcw, Scissors, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import {
   formatTimecode,
   hasClipFxOverrides,
@@ -18,6 +18,7 @@ interface AudioContextMenuProps {
   x: number;
   y: number;
   track: Track;
+  tracks: Track[];
   clip: AudioClip | null;
   splitTime: number;
   onClose: () => void;
@@ -28,19 +29,21 @@ interface AudioContextMenuProps {
   onResetTrackFx: (trackId: string) => void;
   onResetClipFx: (clipId: string) => void;
   onSplitAt: (clipId: string, splitTime: number) => void;
+  onMoveClipToTrack: (clipId: string, targetTrackId: string) => void;
   onToggleTrackMute: (trackId: string) => void;
   onToggleClipMute: (clipId: string) => void;
   onDeleteClip: (clipId: string) => void;
 }
 
 const MENU_WIDTH = 288;
-const MENU_HEIGHT_FALLBACK = 384;
+const MENU_HEIGHT_FALLBACK = 420;
 const VIEWPORT_MARGIN = 10;
 
 export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
   x,
   y,
   track,
+  tracks,
   clip,
   splitTime,
   onClose,
@@ -51,6 +54,7 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
   onResetTrackFx,
   onResetClipFx,
   onSplitAt,
+  onMoveClipToTrack,
   onToggleTrackMute,
   onToggleClipMute,
   onDeleteClip,
@@ -316,6 +320,38 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
               {formatTimecode(splitTime)}
             </span>
           </button>
+        )}
+
+        {clip && tracks.length > 1 && (
+          <div
+            data-testid="move-clip-to-track-row"
+            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-xs text-ink-secondary"
+          >
+            <span className="flex items-center gap-2 shrink-0">
+              <ArrowUpDown className="w-3.5 h-3.5 text-accent" />
+              <span>Move to Track</span>
+            </span>
+            <select
+              data-testid="move-clip-track-select"
+              aria-label={`Move ${clip.label} to another track`}
+              value={clip.trackId}
+              onChange={(e) => {
+                const nextTrackId = e.target.value;
+                if (nextTrackId && nextTrackId !== clip.trackId) {
+                  onMoveClipToTrack(clip.id, nextTrackId);
+                  onClose();
+                }
+              }}
+              className="min-w-0 max-w-[140px] px-1.5 py-1 rounded bg-canvas border border-line-strong text-[11px] text-ink focus:outline-none focus:border-accent"
+            >
+              {tracks.map((t, idx) => (
+                <option key={t.id} value={t.id} disabled={t.id === clip.trackId}>
+                  {String(idx + 1).padStart(2, '0')} · {t.name}
+                  {t.id === clip.trackId ? ' (current)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
 
         <button

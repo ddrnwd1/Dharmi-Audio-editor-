@@ -10,6 +10,7 @@ interface WaveformClipProps {
   fxSummary?: string | null;
   selected: boolean;
   isMoving?: boolean;
+  movingTrackName?: string;
   tool: TimelineTool;
   pixelsPerSecond: number;
   peaks: Float32Array | undefined;
@@ -29,6 +30,7 @@ export const WaveformClip: React.FC<WaveformClipProps> = ({
   fxSummary = null,
   selected,
   isMoving = false,
+  movingTrackName,
   tool,
   pixelsPerSecond,
   peaks,
@@ -213,8 +215,12 @@ export const WaveformClip: React.FC<WaveformClipProps> = ({
       <div className="relative flex-1 overflow-hidden pointer-events-none">
         <canvas ref={canvasRef} className="block" />
         {isMoving && (
-          <div className="absolute bottom-0.5 left-1.5 px-1.5 py-0.5 rounded bg-canvas/90 border border-accent/70 text-[10px] font-mono tabular-nums text-accent leading-none">
+          <div
+            data-testid="clip-moving-badge"
+            className="absolute bottom-0.5 left-1.5 px-1.5 py-0.5 rounded bg-canvas/90 border border-accent/70 text-[10px] font-mono tabular-nums text-accent leading-none whitespace-nowrap"
+          >
             {formatTimecode(clip.startTime)}
+            {movingTrackName ? ` · ${movingTrackName}` : ''}
           </div>
         )}
       </div>

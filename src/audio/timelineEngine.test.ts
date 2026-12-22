@@ -7,6 +7,7 @@ import {
   calculateTotalDuration,
   clampTrackLaneHeight,
   clampTrackRailWidth,
+  computeClipDropTrackIndex,
   computeCursorAnchoredZoom,
   computeExportProgressPercent,
   computeFitZoomPps,
@@ -15,6 +16,7 @@ import {
   computeTimelinePointerTime,
   computeTrackDragOffsetPx,
   computeTrackDragTargetIndex,
+  createEmptyTrack,
   encodeWav16Bit,
   estimateMp3Bytes,
   estimateWavBytes,
@@ -24,6 +26,7 @@ import {
   formatRulerTick,
   formatTimecode,
   formatTrackFxSummary,
+  getClipSourceId,
   hasClipFxOverrides,
   moveClip,
   moveTrackToIndex,
@@ -47,6 +50,7 @@ import {
 import {
   audioBufferToSerialized,
   cloneTabWithFreshIds,
+  collectReferencedTrackIds,
   parsePortableProjectJson,
   restoreTabFromStored,
   serializePortableProject,
@@ -552,4 +556,77 @@ test('export progress calculation and animated track drag offsets behave accurat
   assert.equal(computeTrackDragOffsetPx(0, 0, targetDown, 900, laneH, 4), 168);
   assert.equal(computeTrackDragOffsetPx(1, 0, targetDown, 900, laneH, 4), -56);
   assert.equal(computeTrackDragOffsetPx(3, 0, targetDown, 900, laneH, 4), -56);
+});
+
+test('createEmptyTrack, cross-track moveClip, and sourceId buffer preservation work end to end', () => {
+  const track1 = makeTrack('t1', 'Intro Narration');
+  const empty1 = createEmptyTrack([track1]);
+  assert.equal(empty1.name, 'Empty Track 1');
+  assert.equal(empty1.sourceDuration, 0);
+  const empty2 = createEmptyTrack([track1, empty1]);
+  assert.equal(empty2.name, 'Empty Track 2');
+
+  // Drop index calculation clamps cleanly to track count
+  assert.equal(computeClipDropTrackIndex(120, 100, 56, 3), 0);
+  assert.equal(computeClipDropTrackIndex(170, 100, 56, 3), 1);
+  assert.equal(computeClipDropTrackIndex(999, 100, 56, 3), 2);
+  assert.equal(computeClipDropTrackIndex(10, 100, 56, 3), 0);
+
+  // Move clip from track1 -> empty1 -> empty2 while preserving original sourceId 't1'
+  const clip1 = makeClip('c1', 't1', 'Intro Narration', 1, 6, 0);
+  const movedToEmpty1 = moveClip([clip1], 'c1', 2.5, [], 0, empty1.id);
+  assert.equal(movedToEmpty1[0].trackId, empty1.id);
+  assert.equal(movedToEmpty1[0].sourceId, 't1');
+  assert.equal(getClipSourceId(movedToEmpty1[0]), 't1');
+  assert.equal(movedToEmpty1[0].startTime, 2.5);
+
+  const movedToEmpty2 = moveClip(movedToEmpty1, 'c1', 4.0, [], 0, empty2.id);
+  assert.equal(movedToEmpty2[0].trackId, empty2.id);
+  assert.equal(movedToEmpty2[0].sourceId, 't1');
+
+  // Splitting a moved clip preserves its original descriptive label instead of 'Empty Track 2'
+  const splitMoved = splitClipAtTime(movedToEmpty2, 'c1', 6.5, empty2.name, 'c2');
+  assert.equal(splitMoved.rightClipId, 'c2');
+  assert.equal(splitMoved.clips[0].label, 'Intro Narration (1)');
+  assert.equal(splitMoved.clips[1].label, 'Intro Narration (2)');
+  assert.equal(splitMoved.clips[1].sourceId, 't1');
+
+  // Sequential plan uses sourceId for audio buffer lookup even if original track was removed
+  const plan = buildSequentialPlan([empty2], splitMoved.clips, 0, 0);
+  assert.equal(plan.segments.length, 2);
+  assert.equal(plan.segments[0].trackId, empty2.id);
+  assert.equal(plan.segments[0].sourceId, 't1');
+
+  // Storage & tab cloning keep orphaned sourceId buffers alive when source track 't1' was deleted
+  const tab = createWorkspaceTab('Moved Project', {
+    id: 'tab_moved',
+    tracks: [empty2],
+    clips: splitMoved.clips,
+  });
+  const refs = collectReferencedTrackIds([tab]);
+  assert.equal(refs.has(empty2.id), true);
+  assert.equal(refs.has('t1'), true);
+
+  const cloned = cloneTabWithFreshIds(stripTabHistory(tab));
+  assert.notEqual(cloned.trackIdMap.get('t1'), undefined);
+  assert.notEqual(cloned.trackIdMap.get('t1'), 't1');
+  assert.equal(cloned.tab.clips[0].trackId, cloned.tab.tracks[0].id);
+  assert.equal(cloned.tab.clips[0].sourceId, cloned.trackIdMap.get('t1'));
+
+  const fakeBuffer: AudioBufferLike = {
+    sampleRate: 44100,
+    numberOfChannels: 1,
+    length: 4,
+    getChannelData: () => new Float32Array([0, 0.2, -0.2, 0.4]),
+  };
+  const portable = serializePortableProject(tab, new Map([['t1', fakeBuffer]]));
+  assert.ok(portable.wavFiles['t1'].length > 0);
+
+  const closed = closeTabInList(
+    [createWorkspaceTab('Base', { id: 'tab_base' }), tab],
+    'tab_moved',
+    'tab_moved',
+  );
+  assert.equal(closed.removedTrackIds.includes(empty2.id), true);
+  assert.equal(closed.removedTrackIds.includes('t1'), true);
 });

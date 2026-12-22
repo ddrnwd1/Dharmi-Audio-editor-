@@ -23,6 +23,8 @@ export interface Track {
 export interface AudioClip {
   id: string;
   trackId: string;
+  /** Original buffer/peaks key so clips moved across tracks keep their source waveform & audio */
+  sourceId?: string;
   /** Optional custom clip label; falls back to track name + part suffix if split */
   label: string;
   /** Position on the global timeline in seconds */
@@ -57,6 +59,7 @@ export interface HistorySnapshot {
 export interface SequentialSegment {
   clipId: string;
   trackId: string;
+  sourceId?: string;
   trackName: string;
   sourceStart: number;
   duration: number;

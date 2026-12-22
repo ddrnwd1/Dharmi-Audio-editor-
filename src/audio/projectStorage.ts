@@ -4,6 +4,7 @@ import {
   encodeWav16Bit,
   generateClipId,
   generateTrackId,
+  getClipSourceId,
 } from './timelineEngine';
 import type { AudioClip, Track, WorkspaceTab } from './types';
 
@@ -85,11 +86,16 @@ export function restoreTabFromStored(stored: StoredTabState): WorkspaceTab {
   };
 }
 
-export function collectReferencedTrackIds(tabs: readonly Pick<StoredTabState, 'tracks'>[]): Set<string> {
+export function collectReferencedTrackIds(
+  tabs: readonly Pick<StoredTabState, 'tracks' | 'clips'>[],
+): Set<string> {
   const ids = new Set<string>();
   for (const tab of tabs) {
     for (const track of tab.tracks) {
       ids.add(track.id);
+    }
+    for (const clip of tab.clips ?? []) {
+      ids.add(getClipSourceId(clip));
     }
   }
   return ids;
@@ -148,10 +154,15 @@ export function cloneTabWithFreshIds(
   const newClips: AudioClip[] = source.clips.map((c) => {
     const nextId = generateClipId('c');
     clipIdMap.set(c.id, nextId);
+    const oldSourceId = c.sourceId;
+    if (oldSourceId && !trackIdMap.has(oldSourceId)) {
+      trackIdMap.set(oldSourceId, generateTrackId('src'));
+    }
     return {
       ...c,
       id: nextId,
       trackId: trackIdMap.get(c.trackId) ?? c.trackId,
+      sourceId: oldSourceId ? (trackIdMap.get(oldSourceId) ?? oldSourceId) : undefined,
     };
   });
 
@@ -208,15 +219,15 @@ export function serializePortableProject(
 ): PortableDharmiProject {
   const cleanTitle = titleOverride?.trim() || tab.title;
   const wavFiles: Record<string, string> = {};
-  for (const track of tab.tracks) {
-    const buf = buffersMap.get(track.id);
+  for (const bufferId of collectReferencedTrackIds([tab])) {
+    const buf = buffersMap.get(bufferId);
     if (!buf) continue;
     const channels: Float32Array[] = [];
     for (let ch = 0; ch < buf.numberOfChannels; ch++) {
       channels.push(buf.getChannelData(ch));
     }
     const wavBytes = encodeWav16Bit(channels, buf.sampleRate);
-    wavFiles[track.id] = uint8ArrayToBase64(wavBytes);
+    wavFiles[bufferId] = uint8ArrayToBase64(wavBytes);
   }
   return {
     format: 'dharmi-edits-project',
@@ -419,7 +430,7 @@ export async function saveRecentProject(
     savedProjectId: projectId,
   };
 
-  await ensureTrackBuffersStored(db, storedTab.tracks.map((t) => t.id), buffersMap);
+  await ensureTrackBuffersStored(db, collectReferencedTrackIds([storedTab]), buffersMap);
 
   const record: RecentProjectRecord = {
     id: projectId,
@@ -458,7 +469,7 @@ export async function loadRecentProjectWithBuffers(projectId: string): Promise<{
     tx.objectStore(STORE_RECENTS).get(projectId),
   )) as RecentProjectRecord | undefined;
   if (!project) return null;
-  const buffers = await loadAudioBuffersByIds(project.tab.tracks.map((t) => t.id));
+  const buffers = await loadAudioBuffersByIds(collectReferencedTrackIds([project.tab]));
   return { project, buffers };
 }
 
@@ -487,8 +498,8 @@ export async function pruneUnusedAudioBuffers(): Promise<void> {
 
     const recents = await listRecentProjects();
     for (const proj of recents) {
-      for (const t of proj.tab.tracks) {
-        keepIds.add(t.id);
+      for (const id of collectReferencedTrackIds([proj.tab])) {
+        keepIds.add(id);
       }
     }
 

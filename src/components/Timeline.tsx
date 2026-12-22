@@ -20,6 +20,7 @@ import {
   calculateTotalDuration,
   clampTrackLaneHeight,
   clampTrackRailWidth,
+  computeClipDropTrackIndex,
   computeCursorAnchoredZoom,
   computeHorizontalScrollbarMetrics,
   computeTimelinePointerTime,
@@ -30,6 +31,7 @@ import {
   formatRulerTick,
   formatTimecode,
   formatTrackFxSummary,
+  getClipSourceId,
   getRulerTickStep,
   scrollbarDragToScrollLeft,
   scrollbarTrackClickToScrollLeft,
@@ -61,7 +63,7 @@ interface TimelineProps {
   onSelectClip: (clipId: string | null) => void;
   onSelectTrack: (trackId: string | null) => void;
   onSelectionRangeChange: (range: SelectionRange | null) => void;
-  onMoveClip: (clipId: string, newStartTime: number, commit: boolean) => void;
+  onMoveClip: (clipId: string, newStartTime: number, commit: boolean, targetTrackId?: string) => void;
   onTrimClip: (clipId: string, edge: 'left' | 'right', newTime: number, commit: boolean) => void;
   onBeginDragHistory: () => void;
   onToggleMute: (trackId: string) => void;
@@ -69,6 +71,7 @@ interface TimelineProps {
   onReorderTrack: (trackId: string, direction: 'up' | 'down') => void;
   onMoveTrackToIndex: (trackId: string, targetIndex: number) => void;
   onDeleteTrack: (trackId: string) => void;
+  onAddEmptyTrack: () => void;
   onAddFilesClick: () => void;
   onLoadDemoTracks: () => void;
   onContextMenuClip: (e: React.MouseEvent, clip: AudioClip, splitTime: number) => void;
@@ -110,6 +113,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onReorderTrack,
   onMoveTrackToIndex,
   onDeleteTrack,
+  onAddEmptyTrack,
   onAddFilesClick,
   onLoadDemoTracks,
   onContextMenuClip,
@@ -128,6 +132,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   ppsRef.current = pixelsPerSecond;
   const minZoomRef = useRef(minZoomPps);
   minZoomRef.current = minZoomPps;
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
   const [railWidth, setRailWidth] = useState<number>(() => {
     try {
       const saved = window.localStorage.getItem(RAIL_WIDTH_STORAGE_KEY);
@@ -149,6 +155,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [draftName, setDraftName] = useState('');
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [movingClipId, setMovingClipId] = useState<string | null>(null);
+  const [clipDragTargetTrackId, setClipDragTargetTrackId] = useState<string | null>(null);
   const [dragTrackState, setDragTrackState] = useState<{
     trackId: string;
     fromIndex: number;
@@ -271,6 +278,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   useEffect(() => {
     return () => {
       setMovingClipId(null);
+      setClipDragTargetTrackId(null);
       if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
     };
   }, []);
@@ -301,7 +309,9 @@ export const Timeline: React.FC<TimelineProps> = ({
         kind: 'clipPending';
         clipId: string;
         originClientX: number;
+        originClientY: number;
         originStartTime: number;
+        originTrackId: string;
         clickTime: number;
         dragThresholdPx: number;
       }
@@ -310,6 +320,8 @@ export const Timeline: React.FC<TimelineProps> = ({
         clipId: string;
         originClientX: number;
         originStartTime: number;
+        originTrackId: string;
+        targetTrackId: string;
         lastTime: number;
       }
     | {
@@ -428,25 +440,44 @@ export const Timeline: React.FC<TimelineProps> = ({
           onSelectionRangeChange(null);
         }
       } else if (d.kind === 'clipPending') {
-        if (Math.abs(e.clientX - d.originClientX) >= d.dragThresholdPx) {
+        if (Math.hypot(e.clientX - d.originClientX, e.clientY - d.originClientY) >= d.dragThresholdPx) {
           onBeginDragHistory();
           const deltaSec = (e.clientX - d.originClientX) / pixelsPerSecond;
           const desired = Math.max(0, d.originStartTime + deltaSec);
+          const lanesTop = lanesRef.current?.getBoundingClientRect().top ?? 0;
+          const currentTracks = tracksRef.current;
+          const originIdx = Math.max(0, currentTracks.findIndex((t) => t.id === d.originTrackId));
+          const targetIdx = lanesRef.current
+            ? computeClipDropTrackIndex(e.clientY, lanesTop, laneHeight, currentTracks.length)
+            : originIdx;
+          const targetTrackId = currentTracks[targetIdx]?.id ?? d.originTrackId;
           dragRef.current = {
             kind: 'move',
             clipId: d.clipId,
             originClientX: d.originClientX,
             originStartTime: d.originStartTime,
+            originTrackId: d.originTrackId,
+            targetTrackId,
             lastTime: desired,
           };
           setMovingClipId(d.clipId);
-          onMoveClip(d.clipId, desired, false);
+          setClipDragTargetTrackId(targetTrackId !== d.originTrackId ? targetTrackId : null);
+          onMoveClip(d.clipId, desired, false, targetTrackId);
         }
       } else if (d.kind === 'move') {
         const deltaSec = (e.clientX - d.originClientX) / pixelsPerSecond;
         const desired = Math.max(0, d.originStartTime + deltaSec);
+        const lanesTop = lanesRef.current?.getBoundingClientRect().top ?? 0;
+        const currentTracks = tracksRef.current;
+        const originIdx = Math.max(0, currentTracks.findIndex((t) => t.id === d.originTrackId));
+        const targetIdx = lanesRef.current
+          ? computeClipDropTrackIndex(e.clientY, lanesTop, laneHeight, currentTracks.length)
+          : originIdx;
+        const targetTrackId = currentTracks[targetIdx]?.id ?? d.originTrackId;
         d.lastTime = desired;
-        onMoveClip(d.clipId, desired, false);
+        d.targetTrackId = targetTrackId;
+        setClipDragTargetTrackId(targetTrackId !== d.originTrackId ? targetTrackId : null);
+        onMoveClip(d.clipId, desired, false, targetTrackId);
       } else if (d.kind === 'trim') {
         const deltaSec = (e.clientX - d.originClientX) / pixelsPerSecond;
         const desired = Math.max(0, d.originEdgeTime + deltaSec);
@@ -498,8 +529,12 @@ export const Timeline: React.FC<TimelineProps> = ({
         onSeek(d.clickTime);
         onSelectClip(d.clipId);
       } else if (d.kind === 'move') {
-        onMoveClip(d.clipId, d.lastTime, true);
+        onMoveClip(d.clipId, d.lastTime, true, d.targetTrackId);
+        if (d.targetTrackId && d.targetTrackId !== d.originTrackId) {
+          flashSettledTrack(d.targetTrackId);
+        }
         setMovingClipId(null);
+        setClipDragTargetTrackId(null);
       } else if (d.kind === 'trim') {
         onTrimClip(d.clipId, d.edge, d.lastTime, true);
       } else if (d.kind === 'trackReorder') {
@@ -522,9 +557,11 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, [
     clientXToTime,
@@ -585,6 +622,14 @@ export const Timeline: React.FC<TimelineProps> = ({
               className="px-4 py-2 text-sm font-semibold rounded-md bg-accent text-accent-ink hover:bg-accent-hover transition-colors whitespace-nowrap"
             >
               Add Audio Files
+            </button>
+            <button
+              type="button"
+              data-testid="empty-state-add-empty-track"
+              onClick={onAddEmptyTrack}
+              className="px-4 py-2 text-sm font-medium rounded-md border border-line-strong text-ink hover:bg-surface transition-colors whitespace-nowrap"
+            >
+              Add Empty Track
             </button>
             <button
               type="button"
@@ -677,23 +722,38 @@ export const Timeline: React.FC<TimelineProps> = ({
           {/* Sticky Top-Left Corner Header */}
           <div
             style={{ height: `${RULER_HEIGHT}px` }}
-            className="sticky top-0 z-40 flex items-center justify-between px-2.5 bg-panel-header border-b border-line"
+            className="sticky top-0 z-40 flex items-center justify-between gap-1.5 px-2.5 bg-panel-header border-b border-line"
           >
             <span
               data-testid="track-count-label"
-              className="text-xs font-semibold text-ink-secondary tabular-nums whitespace-nowrap"
+              className="text-xs font-semibold text-ink-secondary tabular-nums whitespace-nowrap truncate"
             >
               {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
-            <button
-              type="button"
-              onClick={onAddFilesClick}
-              aria-label="Add audio tracks"
-              className="flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {!compactRail && <span className="hidden sm:inline">Add</span>}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="add-empty-track-button"
+                onClick={onAddEmptyTrack}
+                aria-label="Add empty track"
+                title="Add a new empty track"
+                className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium text-ink-secondary hover:text-ink hover:bg-surface-hover border border-line transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3 h-3 text-accent" />
+                <span>Empty</span>
+              </button>
+              <button
+                type="button"
+                data-testid="add-audio-track-button"
+                onClick={onAddFilesClick}
+                aria-label="Add audio tracks"
+                title="Import audio files as new tracks"
+                className="flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {!compactRail && <span className="hidden sm:inline">Add</span>}
+              </button>
+            </div>
           </div>
 
           {/* Track rows */}
@@ -710,8 +770,10 @@ export const Timeline: React.FC<TimelineProps> = ({
             )}
             {tracks.map((track, idx) => {
               const isSelected = selectedTrackId === track.id;
+              const isClipDropTarget = clipDragTargetTrackId === track.id;
               const isEditing = editingTrackId === track.id;
               const seqNum = sequenceNumberByTrack.get(track.id);
+              const trackClips = clipsByTrack.get(track.id) ?? [];
               const isDraggingThis = dragTrackState?.trackId === track.id;
               const isJustSettled = settledTrackId === track.id;
               const dragOffsetPx = dragTrackState
@@ -756,11 +818,13 @@ export const Timeline: React.FC<TimelineProps> = ({
                   className={`group relative flex items-center gap-1.5 px-2 cursor-pointer ${
                     isDraggingThis
                       ? 'bg-surface-hover rounded-sm'
-                      : isJustSettled
-                        ? 'bg-accent-soft ring-1 ring-inset ring-accent/60'
-                        : isSelected
-                          ? 'bg-surface-selected'
-                          : 'hover:bg-panel-header'
+                      : isClipDropTarget
+                        ? 'bg-accent-soft ring-1 ring-inset ring-accent/70'
+                        : isJustSettled
+                          ? 'bg-accent-soft ring-1 ring-inset ring-accent/60'
+                          : isSelected
+                            ? 'bg-surface-selected'
+                            : 'hover:bg-panel-header'
                   }`}
                 >
                   {/* Mouse drag handle for vertical track position */}
@@ -883,7 +947,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                             data-testid="track-meta"
                             className="text-[10px] font-mono tabular-nums text-ink-subtle leading-tight truncate"
                           >
-                            {formatDurationShort(track.sourceDuration)}
+                            {track.sourceDuration <= 0 && trackClips.length === 0
+                              ? 'Empty'
+                              : trackClips.length > 0 && track.sourceDuration <= 0
+                                ? `${trackClips.length} ${trackClips.length === 1 ? 'clip' : 'clips'}`
+                                : formatDurationShort(track.sourceDuration)}
                             {track.muted ? ' · Muted' : ''}
                             {(() => {
                               const fx = formatTrackFxSummary(track);
@@ -1121,6 +1189,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               {tracks.map((track, idx) => {
                 const trackClips = clipsByTrack.get(track.id) ?? [];
                 const isSelected = selectedTrackId === track.id;
+                const isClipDropTarget = clipDragTargetTrackId === track.id;
                 const isDraggingLane = dragTrackState?.trackId === track.id;
                 const isJustSettled = settledTrackId === track.id;
                 const laneDragOffsetPx = dragTrackState
@@ -1138,6 +1207,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     key={track.id}
                     data-testid="track-lane-row"
                     data-track-name={track.name}
+                    data-drop-target={isClipDropTarget ? 'true' : 'false'}
                     data-lane-bg="true"
                     style={{
                       height: `${laneHeight}px`,
@@ -1157,20 +1227,22 @@ export const Timeline: React.FC<TimelineProps> = ({
                     className={`relative ${
                       isDraggingLane
                         ? 'bg-surface-hover'
-                        : isJustSettled
-                          ? 'bg-accent-soft'
-                          : isSelected
-                            ? 'bg-surface-selected'
-                            : idx % 2 === 0
-                              ? 'bg-canvas-alt'
-                              : 'bg-canvas'
+                        : isClipDropTarget
+                          ? 'bg-accent-soft ring-2 ring-inset ring-accent/75'
+                          : isJustSettled
+                            ? 'bg-accent-soft'
+                            : isSelected
+                              ? 'bg-surface-selected'
+                              : idx % 2 === 0
+                                ? 'bg-canvas-alt'
+                                : 'bg-canvas'
                     }`}
                   >
                     {/* Quiet lane label watermark on empty space so track identity stays obvious even after deleting/moving clips */}
                     {trackClips.length === 0 && (
                       <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
                         <span className="text-[11px] text-ink-subtle truncate">
-                          {track.name} — empty lane
+                          {track.name} — empty track (drag any clip here)
                         </span>
                       </div>
                     )}
@@ -1184,9 +1256,14 @@ export const Timeline: React.FC<TimelineProps> = ({
                         fxSummary={formatClipFxSummary(clip, track)}
                         selected={selectedClipId === clip.id}
                         isMoving={movingClipId === clip.id}
+                        movingTrackName={
+                          movingClipId === clip.id && clipDragTargetTrackId === track.id
+                            ? track.name
+                            : undefined
+                        }
                         tool={activeTool}
                         pixelsPerSecond={pixelsPerSecond}
-                        peaks={peaks.get(track.id)}
+                        peaks={peaks.get(getClipSourceId(clip))}
                         laneHeight={laneHeight}
                         themeId={themeId}
                         onSelect={(id) => {
@@ -1209,7 +1286,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                             kind: 'clipPending',
                             clipId: c.id,
                             originClientX: e.clientX,
+                            originClientY: e.clientY,
                             originStartTime: c.startTime,
+                            originTrackId: c.trackId,
                             clickTime,
                             dragThresholdPx: isHeader ? 4 : 12,
                           };
