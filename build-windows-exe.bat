@@ -21,6 +21,9 @@ call npm install -D electron electron-builder
 if errorlevel 1 goto err
 
 echo [3/3] Building offline desktop bundle and single Setup (.exe)...
+if not exist "build" mkdir "build"
+if not exist "build\icon.ico" copy /Y "public\favicon.ico" "build\icon.ico" >nul
+if not exist "build\icon.png" copy /Y "public\pwa-512x512.png" "build\icon.png" >nul
 set ELECTRON_BUILD=1
 call npx vite build --base=./
 if errorlevel 1 goto err

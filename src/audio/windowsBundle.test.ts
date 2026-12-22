@@ -131,6 +131,10 @@ test('electron-builder Windows icon resources exist and are not ignored by git',
   const icoPath = path.join(root, 'build/icon.ico');
   const pngPath = path.join(root, 'build/icon.png');
   const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  const workflowYml = fs.readFileSync(
+    path.join(root, '.github/workflows/build-windows-exe.yml'),
+    'utf8',
+  );
   const builderConfig = JSON.parse(
     fs.readFileSync(path.join(root, 'electron-builder.json'), 'utf8'),
   ) as {
@@ -144,7 +148,10 @@ test('electron-builder Windows icon resources exist and are not ignored by git',
   assert.equal(builderConfig.win?.icon, 'build/icon.ico');
   assert.equal(builderConfig.nsis?.installerIcon, 'build/icon.ico');
   assert.equal(builderConfig.nsis?.uninstallerIcon, 'build/icon.ico');
-  assert.ok(!/^\s*build\/\s*$/m.test(gitignore), '.gitignore must not ignore the entire build/ directory');
-  assert.ok(gitignore.includes('!build/icon.ico'));
-  assert.ok(gitignore.includes('!build/icon.png'));
+  assert.ok(
+    !/^\s*build(?:\/\*?|\/)?\s*$/m.test(gitignore),
+    '.gitignore must not ignore the build/ directory',
+  );
+  assert.ok(workflowYml.includes('build/icon.ico'));
+  assert.ok(workflowYml.includes('public/favicon.ico'));
 });
