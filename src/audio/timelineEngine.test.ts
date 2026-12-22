@@ -54,6 +54,7 @@ import {
   parsePortableProjectJson,
   restoreTabFromStored,
   serializePortableProject,
+  stripLegacyDemoTracksFromTabs,
   stripTabHistory,
   upsertRecentProjectRecord,
   type AudioBufferLike,
@@ -630,3 +631,50 @@ test('createEmptyTrack, cross-track moveClip, and sourceId buffer preservation w
   assert.equal(closed.removedTrackIds.includes(empty2.id), true);
   assert.equal(closed.removedTrackIds.includes('t1'), true);
 });
+
+test('stripLegacyDemoTracksFromTabs clears legacy 12 demo tracks while preserving user tracks', () => {
+  const demoTrack = makeTrack('demo_t_abc_1', '01 Intro Narration');
+  const userTrack = makeTrack('t_user_1', 'My Recording');
+  const emptyTrack = createEmptyTrack([userTrack]);
+
+  const demoClip = makeClip('demo_c_abc_1', 'demo_t_abc_1', '01 Intro Narration', 0, 6.5, 0);
+  const movedDemoClip = makeClip('demo_c_abc_2', emptyTrack.id, '02 Warm Synth Pad', 1, 5, 0);
+  movedDemoClip.sourceId = 'demo_t_abc_2';
+  const userClip = makeClip('c_user_1', 't_user_1', 'My Recording', 0, 12, 0);
+
+  const demoOnlyTab = stripTabHistory(
+    createWorkspaceTab('Project 1', {
+      id: 'tab_demo',
+      tracks: [demoTrack],
+      clips: [demoClip],
+      selectedTrackId: demoTrack.id,
+      selectedClipId: demoClip.id,
+      playhead: 3.5,
+    }),
+  );
+
+  const mixedTab = stripTabHistory(
+    createWorkspaceTab('Project 2', {
+      id: 'tab_mixed',
+      tracks: [demoTrack, userTrack, emptyTrack],
+      clips: [demoClip, movedDemoClip, userClip],
+      selectedTrackId: userTrack.id,
+      selectedClipId: userClip.id,
+      playhead: 2.0,
+    }),
+  );
+
+  const [cleanDemoOnly, cleanMixed] = stripLegacyDemoTracksFromTabs([demoOnlyTab, mixedTab]);
+
+  assert.equal(cleanDemoOnly.tracks.length, 0);
+  assert.equal(cleanDemoOnly.clips.length, 0);
+  assert.equal(cleanDemoOnly.selectedTrackId, null);
+  assert.equal(cleanDemoOnly.selectedClipId, null);
+  assert.equal(cleanDemoOnly.playhead, 0);
+
+  assert.deepEqual(cleanMixed.tracks.map((t) => t.id), ['t_user_1', emptyTrack.id]);
+  assert.deepEqual(cleanMixed.clips.map((c) => c.id), ['c_user_1']);
+  assert.equal(cleanMixed.selectedTrackId, 't_user_1');
+  assert.equal(cleanMixed.selectedClipId, 'c_user_1');
+});
+

@@ -86,6 +86,43 @@ export function restoreTabFromStored(stored: StoredTabState): WorkspaceTab {
   };
 }
 
+export function isLegacyDemoTrackId(id: string | null | undefined): boolean {
+  return typeof id === 'string' && id.startsWith('demo_t_');
+}
+
+export function isLegacyDemoClipId(id: string | null | undefined): boolean {
+  return typeof id === 'string' && id.startsWith('demo_c_');
+}
+
+/**
+ * Remove legacy auto-seeded 12 demo tracks/clips from previously persisted workspace tabs
+ * while keeping user-imported audio tracks and empty tracks intact.
+ */
+export function stripLegacyDemoTracksFromTabs(tabs: readonly StoredTabState[]): StoredTabState[] {
+  return tabs.map((tab) => {
+    const tracks = tab.tracks.filter((t) => !isLegacyDemoTrackId(t.id));
+    const remainingTrackIds = new Set(tracks.map((t) => t.id));
+    const clips = tab.clips.filter((c) => {
+      if (isLegacyDemoClipId(c.id)) return false;
+      if (isLegacyDemoTrackId(c.trackId)) return false;
+      if (isLegacyDemoTrackId(getClipSourceId(c))) return false;
+      return remainingTrackIds.has(c.trackId);
+    });
+    const remainingClipIds = new Set(clips.map((c) => c.id));
+    return {
+      ...tab,
+      tracks,
+      clips,
+      selectedTrackId:
+        tab.selectedTrackId && remainingTrackIds.has(tab.selectedTrackId) ? tab.selectedTrackId : null,
+      selectedClipId:
+        tab.selectedClipId && remainingClipIds.has(tab.selectedClipId) ? tab.selectedClipId : null,
+      playhead: tracks.length === 0 ? 0 : tab.playhead,
+      selectionRange: tracks.length === 0 ? null : tab.selectionRange,
+    };
+  });
+}
+
 export function collectReferencedTrackIds(
   tabs: readonly Pick<StoredTabState, 'tracks' | 'clips'>[],
 ): Set<string> {

@@ -73,7 +73,6 @@ interface TimelineProps {
   onDeleteTrack: (trackId: string) => void;
   onAddEmptyTrack: () => void;
   onAddFilesClick: () => void;
-  onLoadDemoTracks: () => void;
   onContextMenuClip: (e: React.MouseEvent, clip: AudioClip, splitTime: number) => void;
   onContextMenuTrack: (e: React.MouseEvent, track: Track) => void;
   onScrollContainerReady?: (el: HTMLDivElement | null) => void;
@@ -115,7 +114,6 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDeleteTrack,
   onAddEmptyTrack,
   onAddFilesClick,
-  onLoadDemoTracks,
   onContextMenuClip,
   onContextMenuTrack,
   onScrollContainerReady,
@@ -630,13 +628,6 @@ export const Timeline: React.FC<TimelineProps> = ({
               className="px-4 py-2 text-sm font-medium rounded-md border border-line-strong text-ink hover:bg-surface transition-colors whitespace-nowrap"
             >
               Add Empty Track
-            </button>
-            <button
-              type="button"
-              onClick={onLoadDemoTracks}
-              className="px-4 py-2 text-sm font-medium rounded-md border border-line-strong text-ink hover:bg-surface transition-colors whitespace-nowrap"
-            >
-              Load 12 Demo Tracks
             </button>
           </div>
         </div>

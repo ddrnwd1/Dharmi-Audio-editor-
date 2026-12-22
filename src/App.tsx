@@ -26,7 +26,6 @@ import {
   TimelinePlayer,
   buildBufferPeaks,
   decodeAudioFile,
-  generateTwelveDemoTracks,
   getAudioContext,
   renderMergedBuffer,
   renderSingleTrackBlob,
@@ -36,6 +35,7 @@ import {
   base64ToUint8Array,
   cloneTabWithFreshIds,
   deleteRecentProject,
+  isLegacyDemoTrackId,
   listRecentProjects,
   loadRecentProjectWithBuffers,
   loadWorkspaceSession,
@@ -46,6 +46,7 @@ import {
   saveWorkspaceSession,
   serializePortableProject,
   serializedToAudioBuffer,
+  stripLegacyDemoTracksFromTabs,
 } from './audio/projectStorage';
 import {
   ABSOLUTE_MIN_ZOOM_PPS,
@@ -326,31 +327,7 @@ export default function App() {
     setHistoryFuture([]);
   }, [snapshotCurrent, setHistoryPast, setHistoryFuture]);
 
-  const loadDemoTracks = useCallback(() => {
-    playerRef.current.stop();
-    setIsPlaying(false);
-    const demo = generateTwelveDemoTracks();
-    for (const oldTrack of tracks) {
-      buffersRef.current.delete(oldTrack.id);
-      peaksRef.current.delete(oldTrack.id);
-    }
-    demo.buffers.forEach((b, k) => buffersRef.current.set(k, b));
-    demo.peaks.forEach((p, k) => peaksRef.current.set(k, p));
-    updateActiveTab((tab) => ({
-      ...tab,
-      tracks: demo.tracks,
-      clips: demo.clips,
-      selectedTrackId: demo.tracks[0]?.id ?? null,
-      selectedClipId: demo.clips[0]?.id ?? null,
-      selectionRange: null,
-      playhead: 0,
-      historyPast: [],
-      historyFuture: [],
-    }));
-    bumpAudioRevision((r) => r + 1);
-  }, [tracks, updateActiveTab]);
-
-  // Restore previously stored session & audio buffers on startup (or seed 12 demo tracks on first launch)
+  // Restore previously stored session & audio buffers on startup (start clean when none exists)
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -362,8 +339,10 @@ export default function App() {
       setRecentProjects(recents);
 
       if (restored && restored.session.tabs.length > 0) {
+        const sanitizedTabs = stripLegacyDemoTracksFromTabs(restored.session.tabs);
         const audioCtxFactory = () => getAudioContext(false);
         for (const [trackId, serializedBuf] of restored.buffers.entries()) {
+          if (isLegacyDemoTrackId(trackId)) continue;
           try {
             const audioBuffer = serializedToAudioBuffer(serializedBuf, audioCtxFactory);
             buffersRef.current.set(trackId, audioBuffer);
@@ -372,34 +351,15 @@ export default function App() {
             // Skip corrupted buffer entry safely
           }
         }
-        const restoredTabs = restored.session.tabs.map(restoreTabFromStored);
+        const restoredTabs = sanitizedTabs.map(restoreTabFromStored);
         const targetActive = restoredTabs.some((t) => t.id === restored.session.activeTabId)
           ? restored.session.activeTabId
           : restoredTabs[0].id;
         setTabs(restoredTabs);
         setActiveTabId(targetActive);
         bumpAudioRevision((r) => r + 1);
-        setIsSessionHydrated(true);
-        return;
       }
 
-      const demo = generateTwelveDemoTracks();
-      demo.buffers.forEach((b, k) => buffersRef.current.set(k, b));
-      demo.peaks.forEach((p, k) => peaksRef.current.set(k, p));
-      setTabs((prev) =>
-        prev.map((tab) =>
-          tab.id === INITIAL_TAB_ID
-            ? {
-                ...tab,
-                tracks: demo.tracks,
-                clips: demo.clips,
-                selectedTrackId: demo.tracks[0]?.id ?? null,
-                selectedClipId: demo.clips[0]?.id ?? null,
-              }
-            : tab,
-        ),
-      );
-      bumpAudioRevision((r) => r + 1);
       setIsSessionHydrated(true);
     })();
 
@@ -2009,7 +1969,6 @@ export default function App() {
           onDeleteTrack={handleDeleteTrack}
           onAddEmptyTrack={handleAddEmptyTrack}
           onAddFilesClick={() => fileInputRef.current?.click()}
-          onLoadDemoTracks={loadDemoTracks}
           onContextMenuClip={(e, clip, splitTime) => {
             setContextMenu({
               x: e.clientX,
