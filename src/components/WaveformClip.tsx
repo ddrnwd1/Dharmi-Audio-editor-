@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { getThemeDefinition, type AppThemeId } from '../audio/themes';
-import { formatDurationShort, formatTimecode } from '../audio/timelineEngine';
+import { clampAudioSpeed, formatDurationShort, formatTimecode } from '../audio/timelineEngine';
 import type { AudioClip, TimelineTool } from '../audio/types';
 
 interface WaveformClipProps {
   clip: AudioClip;
   color: string;
   muted: boolean;
+  speed?: number;
   fxSummary?: string | null;
   selected: boolean;
   isMoving?: boolean;
@@ -27,6 +28,7 @@ export const WaveformClip: React.FC<WaveformClipProps> = ({
   clip,
   color,
   muted,
+  speed = 1,
   fxSummary = null,
   selected,
   isMoving = false,
@@ -44,6 +46,7 @@ export const WaveformClip: React.FC<WaveformClipProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const theme = getThemeDefinition(themeId);
+  const safeSpeed = clampAudioSpeed(speed);
   const left = clip.startTime * pixelsPerSecond;
   const width = Math.max(4, clip.duration * pixelsPerSecond);
   const headerHeight = laneHeight < 48 ? 16 : 20;
@@ -80,7 +83,10 @@ export const WaveformClip: React.FC<WaveformClipProps> = ({
     }
 
     const startRatio = Math.max(0, Math.min(1, clip.sourceStart / clip.sourceDuration));
-    const endRatio = Math.max(startRatio, Math.min(1, (clip.sourceStart + clip.duration) / clip.sourceDuration));
+    const endRatio = Math.max(
+      startRatio,
+      Math.min(1, (clip.sourceStart + clip.duration * safeSpeed) / clip.sourceDuration),
+    );
     const barGap = 2;
     const barWidth = 1.5;
     const step = barGap + barWidth;
@@ -108,6 +114,7 @@ export const WaveformClip: React.FC<WaveformClipProps> = ({
     clip.sourceStart,
     clip.duration,
     clip.sourceDuration,
+    safeSpeed,
     muted,
     theme.waveBar,
     theme.waveBarMuted,

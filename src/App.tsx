@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FolderOpen,
+  Gauge,
   Magnet,
   Maximize2,
   Minus,
@@ -50,15 +51,18 @@ import {
 } from './audio/projectStorage';
 import {
   ABSOLUTE_MIN_ZOOM_PPS,
+  AUDIO_SPEED_PRESETS,
   DEFAULT_TRACK_LANE_HEIGHT,
   MAX_TRACK_LANE_HEIGHT,
   MAX_ZOOM_PPS,
   MIN_TRACK_LANE_HEIGHT,
   calculateTotalDuration,
+  clampAudioSpeed,
   clampTrackLaneHeight,
   computeExportProgressPercent,
   computeFitZoomPps,
   createEmptyTrack,
+  formatAudioSpeed,
   formatTimecode,
   generateClipId,
   generateTrackId,
@@ -68,11 +72,14 @@ import {
   relabelTrackClips,
   removeRangeFromClips,
   reorderTracks,
+  resetClipFxWithSpeed,
   sanitizeExportBaseName,
   splitAllClipsAtTime,
   splitClipAtTime,
   stripAudioExtension,
   trimClipEdge,
+  updateClipSpeed,
+  updateTrackSpeed,
 } from './audio/timelineEngine';
 import {
   closeTabInList,
@@ -110,6 +117,11 @@ import {
   mapResultToFlowPhase,
 } from './audio/appUpdates';
 import { exportBlobToDevice } from './audio/exportFile';
+import {
+  VoiceRecorderSession,
+  formatRecordingError,
+  nextVoiceTrackName,
+} from './audio/voiceRecorder';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import { AudioContextMenu, type TrackFxPatch } from './components/AudioContextMenu';
 import { DesktopExeModal } from './components/DesktopExeModal';
@@ -119,6 +131,7 @@ import { StartupSplash } from './components/StartupSplash';
 import { TabBar } from './components/TabBar';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { Timeline } from './components/Timeline';
+import { VoiceRecorderBar } from './components/VoiceRecorderBar';
 import { usePWAInstall } from './hooks/usePWAInstall';
 
 const MAX_HISTORY = 40;
@@ -165,6 +178,13 @@ export default function App() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [recordingStatus, setRecordingStatus] = useState<'idle' | 'recording' | 'paused'>('idle');
+  const [recordingStartTime, setRecordingStartTime] = useState(0);
+  const [recordingMeter, setRecordingMeter] = useState<{
+    elapsedSec: number;
+    level: number;
+    bars: number[];
+  }>({ elapsedSec: 0, level: 0, bars: [] });
   const [notice, setNotice] = useState<string | null>(null);
   const { isInstallable, isInstalled, isOnline, install: installPwa } = usePWAInstall();
 
@@ -185,6 +205,7 @@ export default function App() {
   const [, bumpAudioRevision] = useState(0);
 
   const playerRef = useRef<TimelinePlayer>(new TimelinePlayer());
+  const voiceRecorderRef = useRef<VoiceRecorderSession | null>(null);
   const rafRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
@@ -493,6 +514,110 @@ export default function App() {
     showNotice(`Added empty track "${emptyTrack.name}"`);
   }, [tracks, pushHistory, stopPlayback, setTracks, setSelectedTrackId, showNotice]);
 
+  useEffect(() => {
+    return () => {
+      voiceRecorderRef.current?.cancel();
+      voiceRecorderRef.current = null;
+    };
+  }, []);
+
+  const handleStopVoiceRecording = useCallback(async () => {
+    const recorder = voiceRecorderRef.current;
+    if (!recorder) return;
+    voiceRecorderRef.current = null;
+    setRecordingStatus('idle');
+    try {
+      const { buffer, duration } = await recorder.stop();
+      pushHistory();
+      const trackId = generateTrackId('voice_t');
+      const clipId = generateClipId('voice_c');
+      const trackName = nextVoiceTrackName(tracks);
+      buffersRef.current.set(trackId, buffer);
+      peaksRef.current.set(trackId, buildBufferPeaks(buffer, 1400));
+
+      const newTrack: Track = {
+        id: trackId,
+        name: trackName,
+        color: pickTrackColor(tracks.length),
+        muted: false,
+        volume: 1,
+        bassDb: 0,
+        trebleDb: 0,
+        pitchSemitones: 0,
+        speed: 1,
+        sourceDuration: buffer.duration,
+        sampleRate: buffer.sampleRate,
+        channels: buffer.numberOfChannels,
+      };
+      const newClip: AudioClip = {
+        id: clipId,
+        trackId,
+        label: trackName,
+        startTime: Math.max(0, recordingStartTime),
+        sourceStart: 0,
+        duration: buffer.duration,
+        sourceDuration: buffer.duration,
+      };
+
+      setTracks((prev) => [...prev, newTrack]);
+      setClips((prev) => [...prev, newClip]);
+      setSelectedTrackId(trackId);
+      setSelectedClipId(clipId);
+      bumpAudioRevision((r) => r + 1);
+      showNotice(`Added "${trackName}" (${formatTimecode(duration)})`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Recording could not be saved.');
+    } finally {
+      setRecordingMeter({ elapsedSec: 0, level: 0, bars: [] });
+    }
+  }, [tracks, recordingStartTime, pushHistory, setTracks, setClips, setSelectedTrackId, setSelectedClipId, showNotice]);
+
+  const handleStartVoiceRecording = useCallback(async () => {
+    if (recordingStatus !== 'idle') {
+      await handleStopVoiceRecording();
+      return;
+    }
+    stopPlayback();
+    const startAt = Math.max(0, playhead);
+    const recorder = new VoiceRecorderSession();
+    voiceRecorderRef.current = recorder;
+    setRecordingStartTime(startAt);
+    setRecordingMeter({ elapsedSec: 0, level: 0, bars: [] });
+    try {
+      await recorder.start((meter) => {
+        setRecordingMeter(meter);
+      });
+      setRecordingStatus('recording');
+      showNotice('Voice recording started');
+    } catch (err) {
+      recorder.cancel();
+      voiceRecorderRef.current = null;
+      setRecordingStatus('idle');
+      setRecordingMeter({ elapsedSec: 0, level: 0, bars: [] });
+      showNotice(formatRecordingError(err));
+    }
+  }, [recordingStatus, handleStopVoiceRecording, stopPlayback, playhead, showNotice]);
+
+  const handlePauseResumeVoiceRecording = useCallback(() => {
+    const recorder = voiceRecorderRef.current;
+    if (!recorder || recordingStatus === 'idle') return;
+    if (recordingStatus === 'recording') {
+      recorder.setPaused(true);
+      setRecordingStatus('paused');
+    } else {
+      recorder.setPaused(false);
+      setRecordingStatus('recording');
+    }
+  }, [recordingStatus]);
+
+  const handleCancelVoiceRecording = useCallback(() => {
+    voiceRecorderRef.current?.cancel();
+    voiceRecorderRef.current = null;
+    setRecordingStatus('idle');
+    setRecordingMeter({ elapsedSec: 0, level: 0, bars: [] });
+    showNotice('Discarded voice recording');
+  }, [showNotice]);
+
   // Import 1 or 20+ real audio files simultaneously
   const handleImportFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter(
@@ -576,7 +701,14 @@ export default function App() {
     const targetClip = clips.find((c) => c.id === selectedClipId);
     if (!targetClip) return;
     const track = tracks.find((t) => t.id === targetClip.trackId);
-    const res = splitClipAtTime(clips, selectedClipId, playhead, track?.name);
+    const res = splitClipAtTime(
+      clips,
+      selectedClipId,
+      playhead,
+      track?.name,
+      undefined,
+      track?.speed ?? 1,
+    );
     if (!res.rightClipId) {
       showNotice('Move the playhead inside the selected clip to split it');
       return;
@@ -716,12 +848,16 @@ export default function App() {
   );
 
   const handleTrimClip = useCallback((clipId: string, edge: 'left' | 'right', newTime: number, commit: boolean) => {
-    setClips((prev) => trimClipEdge(prev, clipId, edge, newTime));
+    setClips((prev) => {
+      const target = prev.find((c) => c.id === clipId);
+      const track = target ? tracks.find((t) => t.id === target.trackId) : undefined;
+      return trimClipEdge(prev, clipId, edge, newTime, track?.speed ?? 1);
+    });
     if (commit && dragSnapshotRef.current) {
       pushHistory(dragSnapshotRef.current);
       dragSnapshotRef.current = null;
     }
-  }, [pushHistory]);
+  }, [tracks, pushHistory]);
 
   const handleToggleMute = useCallback((trackId: string) => {
     stopPlayback();
@@ -778,55 +914,75 @@ export default function App() {
     }
   }, [pushHistory]);
 
-  // Live audio FX editing (Volume, Bass, Treble, Pitch) for an entire track
+  // Live audio FX & speed editing for an entire track
   const handleUpdateTrackFx = useCallback((trackId: string, patch: TrackFxPatch) => {
-    const next = tracks.map((t) => (t.id === trackId ? { ...t, ...patch } : t));
-    setTracks(next);
+    const { speed, ...restPatch } = patch;
+    let nextTracks = tracks;
+    let nextClips = clips;
+
+    if (speed !== undefined) {
+      const speedRes = updateTrackSpeed(nextTracks, nextClips, trackId, speed);
+      nextTracks = speedRes.tracks;
+      nextClips = speedRes.clips;
+    }
+    if (Object.keys(restPatch).length > 0) {
+      nextTracks = nextTracks.map((t) => (t.id === trackId ? { ...t, ...restPatch } : t));
+    }
+
+    setTracks(nextTracks);
+    if (speed !== undefined) {
+      setClips(nextClips);
+    }
     if (isPlaying) {
       const cur = playerRef.current.getCurrentTime();
-      playerRef.current.play(cur, next, clips, buffersRef.current);
+      playerRef.current.play(cur, nextTracks, nextClips, buffersRef.current);
     }
-  }, [tracks, isPlaying, clips]);
+  }, [tracks, clips, isPlaying, setTracks, setClips]);
 
-  // Live audio FX editing scoped ONLY to the selected/target clip (never mutates sibling clips)
+  // Live audio FX & speed editing scoped ONLY to the selected/target clip
   const handleUpdateClipFx = useCallback((clipId: string, patch: TrackFxPatch) => {
-    const nextClips = clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c));
+    const { speed, ...restPatch } = patch;
+    let nextClips = clips;
+    if (speed !== undefined) {
+      nextClips = updateClipSpeed(nextClips, tracks, clipId, speed);
+    }
+    if (Object.keys(restPatch).length > 0) {
+      nextClips = nextClips.map((c) => (c.id === clipId ? { ...c, ...restPatch } : c));
+    }
     setClips(nextClips);
     if (isPlaying) {
       const cur = playerRef.current.getCurrentTime();
       playerRef.current.play(cur, tracks, nextClips, buffersRef.current);
     }
-  }, [clips, tracks, isPlaying]);
+  }, [clips, tracks, isPlaying, setClips]);
 
   const handleResetTrackFx = useCallback((trackId: string) => {
     pushHistory();
-    const next = tracks.map((t) =>
+    const speedRes = updateTrackSpeed(tracks, clips, trackId, 1);
+    const nextTracks = speedRes.tracks.map((t) =>
       t.id === trackId
-        ? { ...t, volume: 1, bassDb: 0, trebleDb: 0, pitchSemitones: 0 }
+        ? { ...t, volume: 1, bassDb: 0, trebleDb: 0, pitchSemitones: 0, speed: 1 }
         : t,
     );
-    setTracks(next);
+    setTracks(nextTracks);
+    setClips(speedRes.clips);
     if (isPlaying) {
       const cur = playerRef.current.getCurrentTime();
-      playerRef.current.play(cur, next, clips, buffersRef.current);
+      playerRef.current.play(cur, nextTracks, speedRes.clips, buffersRef.current);
     }
-    showNotice('Reset track volume, bass, treble, and pitch');
-  }, [tracks, isPlaying, clips, pushHistory, showNotice]);
+    showNotice('Reset track volume, speed, bass, treble, and pitch');
+  }, [tracks, isPlaying, clips, pushHistory, showNotice, setTracks, setClips]);
 
   const handleResetClipFx = useCallback((clipId: string) => {
     pushHistory();
-    const nextClips = clips.map((c) => {
-      if (c.id !== clipId) return c;
-      const { volume: _v, bassDb: _b, trebleDb: _t, pitchSemitones: _p, ...rest } = c;
-      return rest;
-    });
+    const nextClips = resetClipFxWithSpeed(clips, tracks, clipId);
     setClips(nextClips);
     if (isPlaying) {
       const cur = playerRef.current.getCurrentTime();
       playerRef.current.play(cur, tracks, nextClips, buffersRef.current);
     }
-    showNotice('Reset selected clip volume, bass, treble, and pitch');
-  }, [clips, tracks, isPlaying, pushHistory, showNotice]);
+    showNotice('Reset selected clip volume, speed, bass, treble, and pitch');
+  }, [clips, tracks, isPlaying, pushHistory, showNotice, setClips]);
 
   const handleToggleClipMute = useCallback((clipId: string) => {
     stopPlayback();
@@ -1406,6 +1562,9 @@ export default function App() {
         handleSetIn();
       } else if (e.key === ']') {
         handleSetOut();
+      } else if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void handleStartVoiceRecording();
       } else if (e.key.toLowerCase() === 't' && e.altKey && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         handleNewTab();
@@ -1415,14 +1574,21 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlay, handleUndo, handleRedo, handleSplitSelected, selectedClipId, handleDeleteSelectedClip, handleSetIn, handleSetOut, handleSeek, handleNewTab, handleSaveCurrentProject, showNotice]);
+  }, [togglePlay, handleUndo, handleRedo, handleSplitSelected, selectedClipId, handleDeleteSelectedClip, handleSetIn, handleSetOut, handleSeek, handleNewTab, handleSaveCurrentProject, handleStartVoiceRecording, showNotice]);
 
   // Split a specific clip directly at the mouse cursor position
   const handleSplitClipAtTime = useCallback((clipId: string, splitTime: number) => {
     const targetClip = clips.find((c) => c.id === clipId);
     if (!targetClip) return;
     const track = tracks.find((t) => t.id === targetClip.trackId);
-    const res = splitClipAtTime(clips, clipId, splitTime, track?.name);
+    const res = splitClipAtTime(
+      clips,
+      clipId,
+      splitTime,
+      track?.name,
+      undefined,
+      track?.speed ?? 1,
+    );
     if (!res.rightClipId) {
       showNotice('Click further inside the clip to split it');
       return;
@@ -1636,7 +1802,7 @@ export default function App() {
       />
 
       {/* Focused Transport & Cut Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 sm:px-5 py-2 bg-panel-alt border-b border-line shrink-0">
+      <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-2 gap-y-2 px-3 sm:px-4 py-1.5 bg-panel-alt border-b border-line shrink-0">
         {/* Transport & Timecode */}
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -1718,7 +1884,7 @@ export default function App() {
             disabled={!selectedClipId}
             onClick={handleSplitSelected}
             title="Split selected clip at playhead (S)"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-line-strong bg-panel-header text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md border border-line-strong bg-panel-header text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
             Split Clip
           </button>
@@ -1727,7 +1893,7 @@ export default function App() {
             disabled={clips.length === 0}
             onClick={handleSplitAll}
             title="Split all unmuted clips at playhead"
-            className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-line-strong bg-panel-header text-ink-secondary hover:text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            className="px-2 py-1 text-xs font-medium rounded-md border border-line-strong bg-panel-header text-ink-secondary hover:text-ink hover:bg-surface-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
             Split All
           </button>
@@ -1738,7 +1904,7 @@ export default function App() {
             type="button"
             onClick={handleSetIn}
             title="Set range start point at playhead ([)"
-            className="px-2 py-1.5 text-xs font-mono rounded-md text-ink-secondary hover:text-ink hover:bg-surface transition-colors whitespace-nowrap"
+            className="px-1.5 py-1 text-xs font-mono rounded-md text-ink-secondary hover:text-ink hover:bg-surface transition-colors whitespace-nowrap"
           >
             In
           </button>
@@ -1746,7 +1912,7 @@ export default function App() {
             type="button"
             onClick={handleSetOut}
             title="Set range end point at playhead (])"
-            className="px-2 py-1.5 text-xs font-mono rounded-md text-ink-secondary hover:text-ink hover:bg-surface transition-colors whitespace-nowrap"
+            className="px-1.5 py-1 text-xs font-mono rounded-md text-ink-secondary hover:text-ink hover:bg-surface transition-colors whitespace-nowrap"
           >
             Out
           </button>
@@ -1755,7 +1921,7 @@ export default function App() {
             disabled={!selectionRange}
             onClick={handleRemoveRange}
             title="Remove selected time range"
-            className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-danger-border bg-danger-surface text-danger-ink hover:bg-danger-surface-hover disabled:opacity-30 disabled:border-line disabled:bg-transparent disabled:text-ink-muted disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            className="px-2 py-1 text-xs font-medium rounded-md border border-danger-border bg-danger-surface text-danger-ink hover:bg-danger-surface-hover disabled:opacity-30 disabled:border-line disabled:bg-transparent disabled:text-ink-muted disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
             Cut Range
           </button>
@@ -1765,7 +1931,7 @@ export default function App() {
               onClick={() => setRippleCut((r) => !r)}
               aria-pressed={rippleCut}
               title="Close gap automatically after cutting range"
-              className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
                 rippleCut ? 'bg-surface-hover text-ink' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -1788,13 +1954,71 @@ export default function App() {
                 splitTime: playhead,
               });
             }}
-            aria-label="Edit selected clip volume, bass, treble, pitch, or mute"
-            title="Edit selected clip only (Volume, Bass, Treble, Pitch, Mute)"
-            className="flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-md border border-line-strong bg-panel-header text-ink-secondary hover:text-ink hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            aria-label="Edit selected clip volume, speed, bass, treble, pitch, or mute"
+            title="Edit selected clip only (Volume, Speed, Bass, Treble, Pitch, Mute)"
+            className="flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md border border-line-strong bg-panel-header text-ink-secondary hover:text-ink hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
             <span className="hidden xl:inline">Clip FX</span>
           </button>
+          {(() => {
+            const targetClip = selectedClipId
+              ? clips.find((c) => c.id === selectedClipId) ?? null
+              : null;
+            const targetTrack = targetClip
+              ? tracks.find((t) => t.id === targetClip.trackId) ?? null
+              : selectedTrackId
+                ? tracks.find((t) => t.id === selectedTrackId) ?? null
+                : null;
+            const hasTarget = Boolean(targetClip || targetTrack);
+            const activeSpeed = targetClip
+              ? clampAudioSpeed(targetClip.speed ?? targetTrack?.speed)
+              : clampAudioSpeed(targetTrack?.speed);
+            const speedOptions = Array.from(
+              new Set([0.25, ...AUDIO_SPEED_PRESETS, 2.5, 3, activeSpeed]),
+            ).sort((a, b) => a - b);
+
+            return (
+              <div
+                title={
+                  targetClip
+                    ? `Playback speed for "${targetClip.label}"`
+                    : targetTrack
+                      ? `Playback speed for track "${targetTrack.name}"`
+                      : 'Select a clip or track to change speed'
+                }
+                className={`flex items-center gap-1 px-1.5 py-1 rounded-md border border-line-strong bg-panel-header text-xs shrink-0 ${
+                  hasTarget ? 'text-ink' : 'opacity-35 pointer-events-none text-ink-muted'
+                }`}
+              >
+                <Gauge className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+                <select
+                  data-testid="toolbar-speed-select"
+                  aria-label="Audio playback speed"
+                  disabled={!hasTarget}
+                  value={activeSpeed}
+                  onChange={(e) => {
+                    const nextSpeed = Number(e.target.value);
+                    pushHistory();
+                    if (targetClip) {
+                      handleUpdateClipFx(targetClip.id, { speed: nextSpeed });
+                      showNotice(`Set "${targetClip.label}" speed to ${formatAudioSpeed(nextSpeed)}`);
+                    } else if (targetTrack) {
+                      handleUpdateTrackFx(targetTrack.id, { speed: nextSpeed });
+                      showNotice(`Set "${targetTrack.name}" speed to ${formatAudioSpeed(nextSpeed)}`);
+                    }
+                  }}
+                  className="bg-transparent text-xs font-mono tabular-nums text-ink focus:outline-none cursor-pointer pr-0.5"
+                >
+                  {speedOptions.map((spd) => (
+                    <option key={spd} value={spd} className="bg-panel text-ink">
+                      {formatAudioSpeed(spd)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })()}
           <button
             type="button"
             disabled={!selectedClipId}
@@ -1808,13 +2032,13 @@ export default function App() {
         </div>
 
         {/* Merge Mode Toggle + Snap + Zoom */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="hidden lg:flex items-center p-0.5 rounded-md bg-recessed border border-line" role="group" aria-label="Merge mode">
             <button
               type="button"
               onClick={() => setMergeMode('mix')}
               aria-pressed={mergeMode === 'mix'}
-              className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+              className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
                 mergeMode === 'mix' ? 'bg-surface-hover text-ink' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -1824,7 +2048,7 @@ export default function App() {
               type="button"
               onClick={() => setMergeMode('sequential')}
               aria-pressed={mergeMode === 'sequential'}
-              className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+              className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
                 mergeMode === 'sequential' ? 'bg-surface-hover text-ink' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -1879,7 +2103,7 @@ export default function App() {
             <Magnet className="w-3.5 h-3.5" />
           </button>
 
-          <div className="hidden sm:flex items-center gap-1.5">
+          <div className="hidden sm:flex items-center gap-1">
             <button
               type="button"
               onClick={() =>
@@ -1904,7 +2128,7 @@ export default function App() {
               onChange={(e) => setPixelsPerSecond(Math.max(minZoomPps, Number(e.target.value)))}
               aria-label="Timeline zoom level"
               title="Timeline zoom (Alt + Mouse Scroll)"
-              className="studio-slider w-20"
+              className="studio-slider w-16"
             />
             <button
               type="button"
@@ -1933,6 +2157,20 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Live Voice Recording HUD Bar */}
+      {recordingStatus !== 'idle' && (
+        <VoiceRecorderBar
+          status={recordingStatus}
+          elapsedSec={recordingMeter.elapsedSec}
+          level={recordingMeter.level}
+          bars={recordingMeter.bars}
+          startTime={recordingStartTime}
+          onPauseResume={handlePauseResumeVoiceRecording}
+          onStopSave={() => void handleStopVoiceRecording()}
+          onCancel={handleCancelVoiceRecording}
+        />
+      )}
 
       {/* Main Multi-Track Timeline Canvas */}
       <main className="flex-1 flex flex-col min-h-0">
@@ -1969,6 +2207,8 @@ export default function App() {
           onDeleteTrack={handleDeleteTrack}
           onAddEmptyTrack={handleAddEmptyTrack}
           onAddFilesClick={() => fileInputRef.current?.click()}
+          onRecordVoiceClick={() => void handleStartVoiceRecording()}
+          isRecording={recordingStatus !== 'idle'}
           onContextMenuClip={(e, clip, splitTime) => {
             setContextMenu({
               x: e.clientX,
@@ -2039,6 +2279,7 @@ export default function App() {
           )}
         </div>
         <div className="hidden sm:flex items-center gap-3 text-ink-subtle whitespace-nowrap shrink-0">
+          <span>R: Record</span>
           <span>Ctrl+S: Save</span>
           <span>Alt+T: New Tab</span>
           <span>C: Split Cursor</span>

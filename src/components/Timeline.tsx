@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   GripVertical,
+  Mic,
   Pencil,
   Plus,
   Trash2,
@@ -18,6 +19,7 @@ import {
   DEFAULT_TRACK_RAIL_WIDTH,
   MIN_TRACK_LANE_HEIGHT,
   calculateTotalDuration,
+  clampAudioSpeed,
   clampTrackLaneHeight,
   clampTrackRailWidth,
   computeClipDropTrackIndex,
@@ -73,6 +75,8 @@ interface TimelineProps {
   onDeleteTrack: (trackId: string) => void;
   onAddEmptyTrack: () => void;
   onAddFilesClick: () => void;
+  onRecordVoiceClick: () => void;
+  isRecording?: boolean;
   onContextMenuClip: (e: React.MouseEvent, clip: AudioClip, splitTime: number) => void;
   onContextMenuTrack: (e: React.MouseEvent, track: Track) => void;
   onScrollContainerReady?: (el: HTMLDivElement | null) => void;
@@ -114,6 +118,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDeleteTrack,
   onAddEmptyTrack,
   onAddFilesClick,
+  onRecordVoiceClick,
+  isRecording = false,
   onContextMenuClip,
   onContextMenuTrack,
   onScrollContainerReady,
@@ -605,7 +611,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   if (tracks.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 bg-canvas text-center">
-        <div className="max-w-md border border-dashed border-line-strong rounded-xl px-8 py-12 bg-panel-alt">
+        <div className="max-w-xl border border-dashed border-line-strong rounded-xl px-6 sm:px-8 py-12 bg-panel-alt">
           <Upload className="w-8 h-8 text-accent mx-auto mb-4" strokeWidth={1.6} />
           <h2 className="text-lg font-semibold text-ink mb-2">
             Drop 10+ audio tracks to start editing
@@ -620,6 +626,16 @@ export const Timeline: React.FC<TimelineProps> = ({
               className="px-4 py-2 text-sm font-semibold rounded-md bg-accent text-accent-ink hover:bg-accent-hover transition-colors whitespace-nowrap"
             >
               Add Audio Files
+            </button>
+            <button
+              type="button"
+              data-testid="empty-state-record-voice"
+              disabled={isRecording}
+              onClick={onRecordVoiceClick}
+              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-md border border-line-strong text-ink hover:bg-surface disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              <Mic className="w-4 h-4 text-danger-ink" />
+              <span>{isRecording ? 'Recording…' : 'Record Voice'}</span>
             </button>
             <button
               type="button"
@@ -722,6 +738,21 @@ export const Timeline: React.FC<TimelineProps> = ({
               {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="record-voice-rail-button"
+                onClick={onRecordVoiceClick}
+                aria-label={isRecording ? 'Stop voice recording' : 'Record voice track'}
+                title={isRecording ? 'Stop recording and add track' : 'Record voice from microphone'}
+                className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  isRecording
+                    ? 'bg-danger-surface border-danger-border text-danger-ink'
+                    : 'text-ink-secondary hover:text-ink hover:bg-surface-hover border-line'
+                }`}
+              >
+                <Mic className="w-3 h-3 text-danger-ink" />
+                {!compactRail && <span>{isRecording ? 'Stop' : 'Rec'}</span>}
+              </button>
               <button
                 type="button"
                 data-testid="add-empty-track-button"
@@ -1244,6 +1275,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                         clip={clip}
                         color={track.color}
                         muted={track.muted || Boolean(clip.muted)}
+                        speed={clampAudioSpeed(clip.speed ?? track.speed)}
                         fxSummary={formatClipFxSummary(clip, track)}
                         selected={selectedClipId === clip.id}
                         isMoving={movingClipId === clip.id}

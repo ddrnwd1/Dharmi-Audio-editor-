@@ -15,6 +15,7 @@ export interface Track {
   bassDb: number; // -12..+12 dB (120Hz lowshelf)
   trebleDb: number; // -12..+12 dB (3500Hz highshelf)
   pitchSemitones: number; // -12..+12 semitones (detune cents = st * 100)
+  speed?: number; // 0.25..3.0 playback speed multiplier (defaults to 1.0)
   sourceDuration: number;
   sampleRate: number;
   channels: number;
@@ -41,6 +42,7 @@ export interface AudioClip {
   bassDb?: number;
   trebleDb?: number;
   pitchSemitones?: number;
+  speed?: number;
 }
 
 export interface SelectionRange {
@@ -71,6 +73,7 @@ export interface SequentialSegment {
   bassDb: number;
   trebleDb: number;
   pitchSemitones: number;
+  speed: number;
 }
 
 export interface ExportOptions {

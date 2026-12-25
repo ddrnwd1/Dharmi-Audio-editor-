@@ -1,6 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpDown, RotateCcw, Scissors, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import {
+  AUDIO_SPEED_PRESETS,
+  MAX_AUDIO_SPEED,
+  MIN_AUDIO_SPEED,
+  clampAudioSpeed,
+  formatAudioSpeed,
   formatTimecode,
   hasClipFxOverrides,
   resolveClipAudioSettings,
@@ -12,6 +17,7 @@ export interface TrackFxPatch {
   bassDb?: number;
   trebleDb?: number;
   pitchSemitones?: number;
+  speed?: number;
 }
 
 interface AudioContextMenuProps {
@@ -35,8 +41,8 @@ interface AudioContextMenuProps {
   onDeleteClip: (clipId: string) => void;
 }
 
-const MENU_WIDTH = 288;
-const MENU_HEIGHT_FALLBACK = 420;
+const MENU_WIDTH = 296;
+const MENU_HEIGHT_FALLBACK = 490;
 const VIEWPORT_MARGIN = 10;
 
 export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
@@ -106,16 +112,22 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
         bassDb: track.bassDb ?? 0,
         trebleDb: track.trebleDb ?? 0,
         pitchSemitones: track.pitchSemitones ?? 0,
+        speed: clampAudioSpeed(track.speed),
       };
 
   const volPercent = Math.round(effective.volume * 100);
   const bassDb = effective.bassDb;
   const trebleDb = effective.trebleDb;
   const pitchSt = effective.pitchSemitones;
+  const speed = clampAudioSpeed(effective.speed);
 
   const hasAdjustments = clip
     ? hasClipFxOverrides(clip)
-    : Math.abs(volPercent - 100) >= 1 || bassDb !== 0 || trebleDb !== 0 || pitchSt !== 0;
+    : Math.abs(volPercent - 100) >= 1 ||
+      bassDb !== 0 ||
+      trebleDb !== 0 ||
+      pitchSt !== 0 ||
+      Math.abs(speed - 1) >= 0.01;
 
   const applyFxPatch = (patch: TrackFxPatch) => {
     if (clip) {
@@ -195,8 +207,8 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
             onClick={handleReset}
             title={
               clip
-                ? 'Reset volume, bass, treble, and pitch for this clip'
-                : 'Reset volume, bass, treble, and pitch for entire track'
+                ? 'Reset volume, speed, bass, treble, and pitch for this clip'
+                : 'Reset volume, speed, bass, treble, and pitch for entire track'
             }
             className="flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium text-ink-secondary hover:text-ink hover:bg-surface-hover disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
           >
@@ -299,6 +311,53 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
             className="studio-slider w-full"
           />
         </label>
+
+        <div>
+          <label className="block">
+            <span className="flex items-center justify-between text-[11px] mb-1">
+              <span className="font-medium text-ink-secondary">Speed</span>
+              <span data-testid="fx-speed-value" className="font-mono tabular-nums text-accent">
+                {formatAudioSpeed(speed)}
+              </span>
+            </span>
+            <input
+              type="range"
+              data-testid="fx-speed-slider"
+              min={MIN_AUDIO_SPEED}
+              max={MAX_AUDIO_SPEED}
+              step={0.05}
+              value={speed}
+              onPointerDown={() => onBeginFxHistory?.()}
+              onPointerUp={() => onCommitFxHistory?.()}
+              onChange={(e) => applyFxPatch({ speed: Number(e.target.value) })}
+              className="studio-slider w-full"
+            />
+          </label>
+          <div className="flex items-center gap-1 mt-1.5" role="group" aria-label="Speed presets">
+            {AUDIO_SPEED_PRESETS.map((preset) => {
+              const active = Math.abs(speed - preset) < 0.01;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  data-testid={`fx-speed-preset-${preset}`}
+                  onClick={() => {
+                    onBeginFxHistory?.();
+                    applyFxPatch({ speed: preset });
+                    onCommitFxHistory?.();
+                  }}
+                  className={`flex-1 py-0.5 rounded text-[10px] font-mono tabular-nums border transition-colors ${
+                    active
+                      ? 'bg-accent text-accent-ink border-accent font-semibold'
+                      : 'bg-recessed border-line text-ink-muted hover:text-ink hover:bg-surface'
+                  }`}
+                >
+                  {preset}x
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Quick Actions */}

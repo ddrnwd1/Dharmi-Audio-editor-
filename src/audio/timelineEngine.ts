@@ -154,6 +154,7 @@ export function splitClipAtTime(
   splitTime: number,
   trackName?: string,
   rightIdOverride?: string,
+  trackSpeed = 1,
 ): { clips: AudioClip[]; rightClipId: string | null } {
   const target = clips.find((c) => c.id === clipId);
   if (!target) return { clips: [...clips], rightClipId: null };
@@ -166,6 +167,7 @@ export function splitClipAtTime(
     return { clips: [...clips], rightClipId: null };
   }
 
+  const effectiveSpeed = clampAudioSpeed(target.speed ?? trackSpeed);
   const rightId = rightIdOverride ?? generateClipId('clip');
   const leftClip: AudioClip = {
     ...target,
@@ -175,7 +177,7 @@ export function splitClipAtTime(
     ...target,
     id: rightId,
     startTime: target.startTime + localSplit,
-    sourceStart: target.sourceStart + localSplit,
+    sourceStart: Math.min(target.sourceDuration, target.sourceStart + localSplit * effectiveSpeed),
     duration: target.duration - localSplit,
   };
 
@@ -240,7 +242,7 @@ export function splitAllClipsAtTime(
     const clip = nextClips.find((c) => c.id === id);
     if (!clip) continue;
     const track = trackMap.get(clip.trackId);
-    const res = splitClipAtTime(nextClips, id, splitTime, track?.name);
+    const res = splitClipAtTime(nextClips, id, splitTime, track?.name, undefined, track?.speed ?? 1);
     if (res.rightClipId) {
       nextClips = res.clips;
       splitCount += 1;
@@ -305,10 +307,14 @@ export function removeRangeFromClips(
     }
 
     // Cut punches out middle -> split into left and right pieces
+    const clipSpeed = clampAudioSpeed(clip.speed ?? trackMap.get(clip.trackId)?.speed ?? 1);
     if (clipStart < rangeStart && clipEnd > rangeEnd) {
       const leftDur = rangeStart - clipStart;
       const rightDur = clipEnd - rangeEnd;
-      const rightSourceStart = clip.sourceStart + (rangeEnd - clipStart);
+      const rightSourceStart = Math.min(
+        clip.sourceDuration,
+        clip.sourceStart + (rangeEnd - clipStart) * clipSpeed,
+      );
       if (leftDur >= MIN_CLIP_DURATION) {
         result.push({ ...clip, duration: leftDur });
       }
@@ -341,7 +347,7 @@ export function removeRangeFromClips(
         result.push({
           ...clip,
           startTime: ripple ? rangeStart : rangeEnd,
-          sourceStart: clip.sourceStart + trimOffset,
+          sourceStart: Math.min(clip.sourceDuration, clip.sourceStart + trimOffset * clipSpeed),
           duration: newDur,
         });
       }
@@ -438,25 +444,28 @@ export function trimClipEdge(
   clipId: string,
   edge: 'left' | 'right',
   newTimelineTime: number,
+  trackSpeed = 1,
 ): AudioClip[] {
   return clips.map((c) => {
     if (c.id !== clipId) return c;
+    const speed = clampAudioSpeed(c.speed ?? trackSpeed);
 
     if (edge === 'left') {
       const clipEnd = c.startTime + c.duration;
-      const minStart = Math.max(0, c.startTime - c.sourceStart);
+      const minStart = Math.max(0, c.startTime - c.sourceStart / speed);
       const maxStart = clipEnd - MIN_CLIP_DURATION;
       const clampedStart = Math.min(Math.max(newTimelineTime, minStart), maxStart);
       const delta = clampedStart - c.startTime;
       return {
         ...c,
         startTime: clampedStart,
-        sourceStart: Math.max(0, c.sourceStart + delta),
+        sourceStart: Math.max(0, Math.min(c.sourceDuration, c.sourceStart + delta * speed)),
         duration: clipEnd - clampedStart,
       };
     }
 
-    const maxDuration = Math.max(MIN_CLIP_DURATION, c.sourceDuration - c.sourceStart);
+    const availableSource = Math.max(0, c.sourceDuration - c.sourceStart);
+    const maxDuration = Math.max(MIN_CLIP_DURATION, availableSource / speed);
     const desiredDuration = newTimelineTime - c.startTime;
     const clampedDuration = Math.min(Math.max(desiredDuration, MIN_CLIP_DURATION), maxDuration);
     return {
@@ -557,6 +566,7 @@ export function buildSequentialPlan(
       bassDb: fx.bassDb,
       trebleDb: fx.trebleDb,
       pitchSemitones: fx.pitchSemitones,
+      speed: fx.speed,
     };
     segments.push(seg);
     cursor = seg.outputEnd;
@@ -847,18 +857,34 @@ export function floatToInt16Array(samples: ArrayLike<number>): Int16Array {
   return out;
 }
 
+export const MIN_AUDIO_SPEED = 0.25;
+export const MAX_AUDIO_SPEED = 3.0;
+export const AUDIO_SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+export function clampAudioSpeed(speed: number | undefined): number {
+  if (typeof speed !== 'number' || !Number.isFinite(speed)) return 1;
+  const clamped = Math.max(MIN_AUDIO_SPEED, Math.min(MAX_AUDIO_SPEED, speed));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function formatAudioSpeed(speed: number | undefined): string {
+  const safe = clampAudioSpeed(speed);
+  return `${safe.toFixed(2)}x`;
+}
+
 export interface ResolvedClipAudioSettings {
   muted: boolean;
   volume: number;
   bassDb: number;
   trebleDb: number;
   pitchSemitones: number;
+  speed: number;
 }
 
 /** Resolve effective audio settings for a single clip (clip overrides take precedence over track defaults) */
 export function resolveClipAudioSettings(
-  clip: Pick<AudioClip, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones'>,
-  track: Pick<Track, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones'>,
+  clip: Pick<AudioClip, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones' | 'speed'>,
+  track: Pick<Track, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones' | 'speed'>,
 ): ResolvedClipAudioSettings {
   return {
     muted: Boolean(track.muted || clip.muted),
@@ -866,27 +892,118 @@ export function resolveClipAudioSettings(
     bassDb: clip.bassDb ?? track.bassDb ?? 0,
     trebleDb: clip.trebleDb ?? track.trebleDb ?? 0,
     pitchSemitones: clip.pitchSemitones ?? track.pitchSemitones ?? 0,
+    speed: clampAudioSpeed(clip.speed ?? track.speed),
   };
 }
 
 /** Whether a clip has explicit per-clip FX overrides independent of its parent track */
 export function hasClipFxOverrides(
-  clip: Pick<AudioClip, 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones'>,
+  clip: Pick<AudioClip, 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones' | 'speed'>,
 ): boolean {
   return (
     clip.volume !== undefined ||
     clip.bassDb !== undefined ||
     clip.trebleDb !== undefined ||
-    clip.pitchSemitones !== undefined
+    clip.pitchSemitones !== undefined ||
+    clip.speed !== undefined
   );
 }
 
+/** Scale a clip's timeline duration cleanly when its effective playback speed changes */
+export function scaleClipDurationForSpeed(
+  clip: AudioClip,
+  oldSpeed: number,
+  nextSpeed: number,
+): number {
+  const safeOld = clampAudioSpeed(oldSpeed);
+  const safeNext = clampAudioSpeed(nextSpeed);
+  const availableSource = Math.max(MIN_CLIP_DURATION, clip.sourceDuration - clip.sourceStart);
+  const currentSourceSpan = Math.min(availableSource, clip.duration * safeOld);
+  const maxTimelineDur = Math.max(MIN_CLIP_DURATION, availableSource / safeNext);
+  return Math.min(maxTimelineDur, Math.max(MIN_CLIP_DURATION, currentSourceSpan / safeNext));
+}
+
+/** Update playback speed on a single clip without touching sibling clips */
+export function updateClipSpeed(
+  clips: readonly AudioClip[],
+  tracks: readonly Track[],
+  clipId: string,
+  desiredSpeed: number,
+): AudioClip[] {
+  const nextSpeed = clampAudioSpeed(desiredSpeed);
+  const trackMap = new Map(tracks.map((t) => [t.id, t]));
+  return clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    const parentTrack = trackMap.get(clip.trackId);
+    const oldSpeed = clampAudioSpeed(clip.speed ?? parentTrack?.speed);
+    return {
+      ...clip,
+      speed: nextSpeed,
+      duration: scaleClipDurationForSpeed(clip, oldSpeed, nextSpeed),
+    };
+  });
+}
+
+/** Update playback speed on an entire track and proportionally resize inheriting clips */
+export function updateTrackSpeed(
+  tracks: readonly Track[],
+  clips: readonly AudioClip[],
+  trackId: string,
+  desiredSpeed: number,
+): { tracks: Track[]; clips: AudioClip[] } {
+  const nextSpeed = clampAudioSpeed(desiredSpeed);
+  const targetTrack = tracks.find((t) => t.id === trackId);
+  if (!targetTrack) {
+    return { tracks: [...tracks], clips: [...clips] };
+  }
+  const oldTrackSpeed = clampAudioSpeed(targetTrack.speed);
+  const nextTracks = tracks.map((t) =>
+    t.id === trackId ? { ...t, speed: nextSpeed } : t,
+  );
+  const nextClips = clips.map((clip) => {
+    if (clip.trackId !== trackId || clip.speed !== undefined) return clip;
+    return {
+      ...clip,
+      duration: scaleClipDurationForSpeed(clip, oldTrackSpeed, nextSpeed),
+    };
+  });
+  return { tracks: nextTracks, clips: nextClips };
+}
+
+/** Clear per-clip FX overrides (including speed) and restore duration to parent track's speed */
+export function resetClipFxWithSpeed(
+  clips: readonly AudioClip[],
+  tracks: readonly Track[],
+  clipId: string,
+): AudioClip[] {
+  const trackMap = new Map(tracks.map((t) => [t.id, t]));
+  return clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    const parentTrack = trackMap.get(clip.trackId);
+    const trackSpeed = clampAudioSpeed(parentTrack?.speed);
+    const oldSpeed = clampAudioSpeed(clip.speed ?? trackSpeed);
+    const nextDuration =
+      clip.speed !== undefined ? scaleClipDurationForSpeed(clip, oldSpeed, trackSpeed) : clip.duration;
+    const { volume: _v, bassDb: _b, trebleDb: _t, pitchSemitones: _p, speed: _s, ...rest } = clip;
+    return {
+      ...rest,
+      duration: nextDuration,
+    };
+  });
+}
+
 /** Format concise non-default audio adjustment summary for track header */
-export function formatTrackFxSummary(track: Pick<Track, 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones'>): string | null {
+export function formatTrackFxSummary(
+  track: Pick<Track, 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones' | 'speed'>,
+): string | null {
   const parts: string[] = [];
   const volPct = Math.round(track.volume * 100);
   if (Math.abs(volPct - 100) >= 1) {
     parts.push(`${volPct}%`);
+  }
+  const speed = clampAudioSpeed(track.speed);
+  if (Math.abs(speed - 1) >= 0.01) {
+    parts.push(`${Number(speed.toFixed(2))}x`);
   }
   if (track.bassDb) {
     parts.push(`Bass ${track.bassDb > 0 ? '+' : ''}${track.bassDb}dB`);
@@ -902,8 +1019,8 @@ export function formatTrackFxSummary(track: Pick<Track, 'volume' | 'bassDb' | 't
 
 /** Format concise per-clip FX/mute badge text only when this clip has its own edits */
 export function formatClipFxSummary(
-  clip: Pick<AudioClip, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones'>,
-  track: Pick<Track, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones'>,
+  clip: Pick<AudioClip, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones' | 'speed'>,
+  track: Pick<Track, 'muted' | 'volume' | 'bassDb' | 'trebleDb' | 'pitchSemitones' | 'speed'>,
 ): string | null {
   const parts: string[] = [];
   if (clip.muted) {
@@ -914,6 +1031,13 @@ export function formatClipFxSummary(
     const trackPct = Math.round(track.volume * 100);
     if (clipPct !== trackPct) {
       parts.push(`${clipPct}%`);
+    }
+  }
+  if (clip.speed !== undefined) {
+    const clipSpeed = clampAudioSpeed(clip.speed);
+    const trackSpeed = clampAudioSpeed(track.speed);
+    if (Math.abs(clipSpeed - trackSpeed) >= 0.01) {
+      parts.push(`${Number(clipSpeed.toFixed(2))}x`);
     }
   }
   if (clip.bassDb !== undefined && clip.bassDb !== (track.bassDb ?? 0)) {

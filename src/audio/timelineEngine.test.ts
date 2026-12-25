@@ -5,6 +5,7 @@ import {
   MIN_ZOOM_PPS,
   buildSequentialPlan,
   calculateTotalDuration,
+  clampAudioSpeed,
   clampTrackLaneHeight,
   clampTrackRailWidth,
   computeClipDropTrackIndex,
@@ -21,6 +22,7 @@ import {
   estimateMp3Bytes,
   estimateWavBytes,
   floatToInt16Array,
+  formatAudioSpeed,
   formatClipFxSummary,
   formatDurationShort,
   formatRulerTick,
@@ -32,6 +34,7 @@ import {
   moveTrackToIndex,
   removeRangeFromClips,
   reorderTracks,
+  resetClipFxWithSpeed,
   resolveClipAudioSettings,
   sanitizeExportBaseName,
   scrollbarDragToScrollLeft,
@@ -40,6 +43,8 @@ import {
   splitClipAtTime,
   stripAudioExtension,
   trimClipEdge,
+  updateClipSpeed,
+  updateTrackSpeed,
 } from './timelineEngine';
 import {
   closeTabInList,
@@ -486,6 +491,7 @@ test('per-clip FX, mute, and range cuts affect ONLY the targeted clip and leave 
     bassDb: 0,
     trebleDb: 0,
     pitchSemitones: 0,
+    speed: 1,
   });
 
   // Part (2) resolves its own independent FX
@@ -497,6 +503,7 @@ test('per-clip FX, mute, and range cuts affect ONLY the targeted clip and leave 
     bassDb: 6,
     trebleDb: 0,
     pitchSemitones: 3,
+    speed: 1,
   });
 
   // Splitting the customized Part (2) again preserves its clip-level FX on both sub-parts
@@ -677,4 +684,57 @@ test('stripLegacyDemoTracksFromTabs clears legacy 12 demo tracks while preservin
   assert.equal(cleanMixed.selectedTrackId, 't_user_1');
   assert.equal(cleanMixed.selectedClipId, 'c_user_1');
 });
+
+test('audio speed scales clip duration, split, trim, range cut, and sequential plans accurately', () => {
+  assert.equal(clampAudioSpeed(0.1), 0.25);
+  assert.equal(clampAudioSpeed(5), 3);
+  assert.equal(clampAudioSpeed(1.5), 1.5);
+  assert.equal(formatAudioSpeed(1.5), '1.50x');
+
+  const t1 = makeTrack('t1', 'Podcast');
+  const t2 = makeTrack('t2', 'Music');
+  const c1 = makeClip('c1', 't1', 'Podcast', 0, 10, 0);
+  const c2 = makeClip('c2', 't1', 'Podcast (2)', 12, 10, 0);
+  const c3 = makeClip('c3', 't2', 'Music', 0, 8, 0);
+
+  // Per-clip speed: setting c1 to 2.0x halves its timeline duration to 5s without touching c2
+  const updatedClips = updateClipSpeed([c1, c2, c3], [t1, t2], 'c1', 2.0);
+  assert.equal(updatedClips[0].speed, 2.0);
+  assert.equal(updatedClips[0].duration, 5.0);
+  assert.equal(updatedClips[1].duration, 10.0);
+  assert.equal(hasClipFxOverrides(updatedClips[0]), true);
+  assert.equal(formatClipFxSummary(updatedClips[0], t1), '2x');
+
+  // Splitting a 2.0x clip at 2.0s timeline time advances rightClip.sourceStart by 4.0s
+  const splitFast = splitClipAtTime(updatedClips, 'c1', 2.0, t1.name, 'c1_r', t1.speed ?? 1);
+  assert.equal(splitFast.rightClipId, 'c1_r');
+  const left = splitFast.clips.find((c) => c.id === 'c1')!;
+  const right = splitFast.clips.find((c) => c.id === 'c1_r')!;
+  assert.equal(left.duration, 2.0);
+  assert.equal(right.sourceStart, 4.0);
+  assert.equal(right.duration, 3.0);
+
+  // Trimming right edge at 2.0x respects remaining source duration / 2.0 (makeClip has sourceDuration = 12)
+  const trimmedRight = trimClipEdge([right], 'c1_r', 'right', 99, 1);
+  assert.equal(trimmedRight[0].duration, 4.0); // (12 - 4) / 2.0 = 4.0s max
+
+  // Resetting per-clip FX restores duration back to parent track speed (1.0x -> 10s)
+  const reset = resetClipFxWithSpeed(updatedClips, [t1, t2], 'c1');
+  assert.equal(reset[0].speed, undefined);
+  assert.equal(reset[0].duration, 10.0);
+
+  // Track-level speed scales inheriting clips on that track, leaving overridden clips untouched
+  const trackSpeedRes = updateTrackSpeed([t1, t2], updatedClips, 't1', 0.5);
+  assert.equal(trackSpeedRes.tracks[0].speed, 0.5);
+  assert.equal(formatTrackFxSummary(trackSpeedRes.tracks[0]), '0.5x');
+  assert.equal(trackSpeedRes.clips.find((c) => c.id === 'c1')?.duration, 5.0); // keeps 2.0x override
+  assert.equal(trackSpeedRes.clips.find((c) => c.id === 'c2')?.duration, 20.0); // scaled to 0.5x
+
+  // Sequential plan includes resolved speed on each segment
+  const plan = buildSequentialPlan(trackSpeedRes.tracks, trackSpeedRes.clips, 0, 0);
+  assert.equal(plan.segments[0].speed, 2.0);
+  assert.equal(plan.segments[1].speed, 0.5);
+  assert.equal(plan.segments[2].speed, 1);
+});
+
 

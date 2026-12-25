@@ -210,6 +210,7 @@ export async function renderMergedBuffer(
       if (!audioBuf) continue;
       const src = offline.createBufferSource();
       src.buffer = audioBuf;
+      src.playbackRate.value = seg.speed || 1;
       src.detune.value = (seg.pitchSemitones || 0) * 100;
 
       const gainNode = connectTrackFxChain(offline, src, seg.bassDb, seg.trebleDb, offline.destination);
@@ -225,7 +226,10 @@ export async function renderMergedBuffer(
       }
 
       const safeSourceStart = Math.max(0, Math.min(seg.sourceStart, audioBuf.duration - 0.01));
-      const safeDuration = Math.min(seg.duration, Math.max(0.01, audioBuf.duration - safeSourceStart));
+      const safeDuration = Math.min(
+        seg.duration * (seg.speed || 1),
+        Math.max(0.01, audioBuf.duration - safeSourceStart),
+      );
       src.start(seg.outputStart, safeSourceStart, safeDuration);
     }
 
@@ -269,6 +273,7 @@ export async function renderMergedBuffer(
 
     const src = offline.createBufferSource();
     src.buffer = audioBuf;
+    src.playbackRate.value = fx.speed;
     src.detune.value = fx.pitchSemitones * 100;
 
     const gainNode = connectTrackFxChain(
@@ -286,7 +291,10 @@ export async function renderMergedBuffer(
     gainNode.gain.linearRampToValueAtTime(0.0001, clip.startTime + clip.duration);
 
     const safeSourceStart = Math.max(0, Math.min(clip.sourceStart, audioBuf.duration - 0.01));
-    const safeDuration = Math.min(clip.duration, Math.max(0.01, audioBuf.duration - safeSourceStart));
+    const safeDuration = Math.min(
+      clip.duration * fx.speed,
+      Math.max(0.01, audioBuf.duration - safeSourceStart),
+    );
     src.start(clip.startTime, safeSourceStart, safeDuration);
   }
 
@@ -340,6 +348,7 @@ export async function renderSingleTrackBlob(
     const fx = resolveClipAudioSettings(clip, track);
     const src = offline.createBufferSource();
     src.buffer = buffer;
+    src.playbackRate.value = fx.speed;
     src.detune.value = fx.pitchSemitones * 100;
     const gainNode = connectTrackFxChain(
       offline,
@@ -357,7 +366,10 @@ export async function renderSingleTrackBlob(
     gainNode.gain.linearRampToValueAtTime(0.0001, localStart + clip.duration);
 
     const safeSourceStart = Math.max(0, Math.min(clip.sourceStart, buffer.duration - 0.01));
-    const safeDuration = Math.min(clip.duration, Math.max(0.01, buffer.duration - safeSourceStart));
+    const safeDuration = Math.min(
+      clip.duration * fx.speed,
+      Math.max(0.01, buffer.duration - safeSourceStart),
+    );
     src.start(localStart, safeSourceStart, safeDuration);
   }
 
@@ -425,6 +437,7 @@ export class TimelinePlayer {
 
       const src = ctx.createBufferSource();
       src.buffer = buffer;
+      src.playbackRate.value = fx.speed;
       src.detune.value = fx.pitchSemitones * 100;
 
       const gain = connectTrackFxChain(
@@ -438,13 +451,17 @@ export class TimelinePlayer {
 
       const when = clip.startTime > fromTime ? now + (clip.startTime - fromTime) : now;
       const offsetIntoClip = Math.max(0, fromTime - clip.startTime);
-      const sourceOffset = Math.max(0, Math.min(clip.sourceStart + offsetIntoClip, buffer.duration - 0.01));
+      const sourceOffset = Math.max(
+        0,
+        Math.min(clip.sourceStart + offsetIntoClip * fx.speed, buffer.duration - 0.01),
+      );
+      const remainingTimelineDur = Math.max(0, clip.duration - offsetIntoClip);
       const playDuration = Math.min(
-        clip.duration - offsetIntoClip,
+        remainingTimelineDur * fx.speed,
         Math.max(0.01, buffer.duration - sourceOffset),
       );
 
-      if (playDuration > 0.01) {
+      if (remainingTimelineDur > 0.01 && playDuration > 0.01) {
         src.start(when, sourceOffset, playDuration);
         this.activeNodes.push(src);
       }
